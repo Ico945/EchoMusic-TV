@@ -9,8 +9,8 @@ class UiModelsTest {
     @Test
     fun topDestinationsMatchProductNavigationOrder() {
         assertEquals(
-            listOf("推荐", "新内容", "广播", "资料库", "正在播放", "搜索"),
-            TopDestination.entries.map { it.label },
+            listOf("推荐", "发现", "我的"),
+            TopDestination.tabs.map { it.label },
         )
     }
 

@@ -31,10 +31,11 @@ class KugouNetworkException(
     val kind: KugouNetworkErrorKind,
     val statusCode: Int? = null,
     cause: Throwable? = null,
+    val businessCode: Int? = null,
 ) : Exception(
     when (kind) {
         KugouNetworkErrorKind.TIMEOUT -> "酷狗请求超时"
-        KugouNetworkErrorKind.SESSION_EXPIRED -> "酷狗登录已失效"
+        KugouNetworkErrorKind.SESSION_EXPIRED -> "登录已过期，请重新扫码"
         KugouNetworkErrorKind.HTTP -> "酷狗服务暂时不可用"
         KugouNetworkErrorKind.DATA -> "酷狗返回数据无效"
         KugouNetworkErrorKind.NETWORK -> "无法连接酷狗"
@@ -126,7 +127,8 @@ class KugouHttpClient(
         val searchAuthenticationRequired = businessCode == 152 &&
             request.headers["x-router"] == "complexsearch.kugou.com" &&
             request.path.matches(Regex("^/v[13]/search/(song|special|album|author|lyric|mv)$"))
-        if (businessCode == 20018 || searchAuthenticationRequired) {
+        if (businessCode in setOf(20017, 20018) || searchAuthenticationRequired ||
+            (raw.statusCode == 401 && (request.includeCredentials || request.query.containsKey("token")))) {
             throw KugouNetworkException(KugouNetworkErrorKind.SESSION_EXPIRED, raw.statusCode)
         }
         if (raw.statusCode !in 200..299) {
@@ -134,7 +136,7 @@ class KugouHttpClient(
         }
         if (json == null) throw KugouNetworkException(KugouNetworkErrorKind.DATA, raw.statusCode)
         if (businessCode != 0) {
-            throw KugouNetworkException(KugouNetworkErrorKind.DATA, raw.statusCode)
+            throw KugouNetworkException(KugouNetworkErrorKind.DATA, raw.statusCode, businessCode = businessCode)
         }
         return KugouResponse(raw.statusCode, json, raw.headers)
     }

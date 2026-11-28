@@ -131,6 +131,22 @@ class KugouBrowseApi(
         ).body
     }
 
+    suspend fun stations(): JSONObject = stationRequest("/v1/rcmd_list", JSONObject()
+        .put("level", 0).put("rcmdsongcount", 1))
+
+    suspend fun stationTracks(id: String, type: Int): JSONObject = stationRequest("/v1/app_song_list_offset",
+        JSONObject().put("data", JSONArray().put(JSONObject().put("fmid", id).put("fmtype", type)
+            .put("offset", -1).put("size", 25).put("singername", ""))))
+
+    private suspend fun stationRequest(path: String, parameters: JSONObject): JSONObject {
+        val time = System.currentTimeMillis()
+        val body = parameters.put("appid", KugouSigner.APP_ID).put("clientver", KugouSigner.CLIENT_VERSION)
+            .put("mid", midProvider()).put("clienttime", time).put("key", KugouSigner.signParamsKey(time))
+            .put("area_code", 1).put("get_tracker", 1).put("uid", 0)
+        return executor.execute(KugouRequest(method = "POST", baseUrl = GATEWAY, path = path,
+            body = body, headers = mapOf("x-router" to "fm.service.kugou.com"))).body
+    }
+
     suspend fun newSongs(page: Int): JSONObject {
         require(page > 0) { "page must be positive" }
         return executor.execute(
@@ -172,7 +188,12 @@ class KugouBrowseApi(
         ).body
     }
 
-    suspend fun newPlaylists(page: Int): JSONObject {
+    suspend fun playlistCategories(): JSONObject = executor.execute(KugouRequest(
+        method = "POST", baseUrl = GATEWAY, path = "/pubsongs/v1/get_tags_by_type",
+        body = JSONObject().put("tag_type", "collection").put("tag_id", 0).put("source", 3)
+    )).body
+
+    suspend fun newPlaylists(page: Int, categoryId: Int = 0): JSONObject {
         require(page > 0) { "page must be positive" }
         val clienttime = System.currentTimeMillis() / 1000L
         val body = JSONObject()
@@ -196,7 +217,7 @@ class KugouBrowseApi(
                     .put("is_selected", 0)
                     .put("withrecommend", 1)
                     .put("area_code", 1)
-                    .put("categoryid", 0),
+                    .put("categoryid", categoryId),
             )
             .put("req_multi", 1)
             .put("retrun_min", 5)

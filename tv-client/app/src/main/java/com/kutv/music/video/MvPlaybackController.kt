@@ -35,7 +35,7 @@ internal interface MvPlayer {
     fun release()
 }
 
-/** All stateful entry points are serialized on the Android main thread by the Bridge/lifecycle scope. */
+/** All stateful entry points are serialized on the Android main thread by the playback UI lifecycle. */
 class MvPlaybackController private constructor(
     private val resolver: MvStreamResolver,
     private val player: MvPlayer,

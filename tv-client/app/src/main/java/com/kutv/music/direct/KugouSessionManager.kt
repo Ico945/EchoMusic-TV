@@ -29,6 +29,7 @@ class KugouSessionManager(
             ?: KugouSessionState.LoggedOut,
     )
     val state: StateFlow<KugouSessionState> = _state.asStateFlow()
+    private val refreshLock = Mutex()
     private val stateLock = Any()
     private var generation = 0L
     private var qrFlow: QrFlow? = null
@@ -94,6 +95,42 @@ class KugouSessionManager(
         }
     }
 
+    private fun expired(): Nothing = throw KugouNetworkException(KugouNetworkErrorKind.SESSION_EXPIRED)
+
+    /** Serialize refreshes and bind the retry to exactly the account that made the rejected request. */
+    suspend fun recover(rejected: KugouCredentials): KugouCredentials = refreshLock.withLock {
+        val epoch = synchronized(stateLock) {
+            val stored = credentialStore.loadCredentials() ?: expired()
+            if (stored.userId != rejected.userId || qrFlow != null) throw CancellationException("Account changed")
+            if (stored != rejected) return@withLock stored
+            generation
+        }
+        val fresh = try {
+            gateway.refresh(rejected)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            commit(epoch) { expireIfCurrent(rejected) }
+            expired()
+        }
+        commit(epoch) {
+            if (credentialStore.loadCredentials() != rejected || fresh.userId != rejected.userId) {
+                throw CancellationException("Account changed")
+            }
+            credentialStore.save(fresh, credentialStore.loadAccount())
+            fresh
+        }
+    }
+
+    fun expireIfCurrent(rejected: KugouCredentials) {
+        synchronized(stateLock) {
+            if (credentialStore.loadCredentials() == rejected && qrFlow == null) {
+                credentialStore.clear()
+                _state.value = KugouSessionState.Expired
+            }
+        }
+    }
+
     suspend fun restoreSession(): KugouAccount? {
         val epoch = beginOperation()
         val credentials = commit(epoch) {
@@ -103,18 +140,27 @@ class KugouSessionManager(
         } ?: run {
             return null
         }
+        var checked = credentials
         return try {
-            gateway.getAccount(credentials).withPrivacySafeNickname().also { account ->
+            val result = try {
+                gateway.getAccount(checked)
+            } catch (failure: KugouNetworkException) {
+                if (failure.kind != KugouNetworkErrorKind.SESSION_EXPIRED) throw failure
+                checked = recover(credentials)
+                gateway.getAccount(checked)
+            }
+            result.withPrivacySafeNickname().also { account ->
                 commit(epoch) {
-                    credentialStore.save(credentials, account)
+                    val current = credentialStore.loadCredentials()
+                    if (current?.userId != checked.userId) throw CancellationException("Account changed")
+                    credentialStore.save(current, account)
                     _state.value = KugouSessionState.LoggedIn(account)
                 }
             }
         } catch (error: KugouNetworkException) {
             commit(epoch) {
                 if (error.kind == KugouNetworkErrorKind.SESSION_EXPIRED) {
-                    credentialStore.clear()
-                    _state.value = KugouSessionState.Expired
+                    expireIfCurrent(checked)
                 } else {
                     _state.value = credentialStore.loadAccount()
                         ?.withPrivacySafeNickname()

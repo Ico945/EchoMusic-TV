@@ -4,6 +4,7 @@ import com.kutv.music.core.model.AlbumDetail
 import com.kutv.music.core.model.ArtistDetail
 import com.kutv.music.core.model.Comment
 import com.kutv.music.core.model.CommentTarget
+import com.kutv.music.core.model.RadioStation
 import com.kutv.music.core.model.ContentCard
 import com.kutv.music.core.model.ContentDetail
 import com.kutv.music.core.model.ContentKind
@@ -30,6 +31,13 @@ class KugouTvContentRepository(
     private val libraryDomain: KugouLibraryDomain,
 ) : TvContentRepository {
     override suspend fun explore(): Result<ExploreContent> = browseDomain.explore()
+
+    override suspend fun playlistCategories() = browseDomain.playlistCategories()
+    override suspend fun categoryPlaylists(id: Int) = browseDomain.categoryPlaylists(id)
+    override suspend fun gallery() = browseDomain.explore(includeSongs = false)
+
+    override suspend fun stations() = browseDomain.stations()
+    override suspend fun stationTracks(station: RadioStation) = browseDomain.stationTracks(station)
 
     override suspend fun dailyRecommendations(): Result<List<Track>> = browseDomain.dailyRecommendations()
 

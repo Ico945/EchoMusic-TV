@@ -5,7 +5,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Service-owned deadline; navigating away from the WebView does not cancel it. */
+/** Service-owned deadline; leaving the playback screen does not cancel it. */
 class MusicSleepTimer(
     private val scope: CoroutineScope,
     private val pauseMusic: suspend () -> Unit,

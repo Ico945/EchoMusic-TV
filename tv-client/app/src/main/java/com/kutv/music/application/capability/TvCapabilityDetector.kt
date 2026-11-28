@@ -101,7 +101,7 @@ class AndroidVisualEffectsPort(context: Context) : VisualEffectsPort {
 }
 
 /**
- * Backdrop blur is a full-surface GPU operation in the production WebView.
+ * Backdrop blur is a full-surface GPU operation on the TV compositor.
  * Some TV firmware does not classify 1–2 GB hardware as a low-RAM device, so
  * [ActivityManager.isLowRamDevice] alone is too optimistic. Keep live blur for
  * API 31+ devices with at least 2 GiB of kernel-accessible RAM; all others use

@@ -39,31 +39,3 @@ class SensitiveValueRedactorTest {
         assertTrue(redacted.contains("[REDACTED]"))
     }
 }
-
-class BridgePayloadPolicyTest {
-    @Test
-    fun `rejects payloads nested beyond the limit`() {
-        val deep = "{".repeat(BridgePayloadPolicy.MAX_JSON_DEPTH + 1) +
-            "}".repeat(BridgePayloadPolicy.MAX_JSON_DEPTH + 1)
-        assertFalse(BridgePayloadPolicy.withinDepthLimit(deep))
-    }
-
-    @Test
-    fun `accepts payloads within the limit and ignores braces inside strings`() {
-        val valid = "{\"payload\":{\"text\":\"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\"}}}"
-        assertTrue(BridgePayloadPolicy.withinDepthLimit(valid))
-    }
-}
-
-class TvContentSecurityPolicyTest {
-    @Test
-    fun `policy forbids remote scripts media and connections`() {
-        val policy = com.kutv.music.web.TvContentSecurityPolicy.POLICY
-        assertTrue(policy.contains("default-src 'self'"))
-        assertTrue(policy.contains("script-src 'self'"))
-        assertTrue(policy.contains("media-src 'none'"))
-        assertTrue(policy.contains("connect-src 'none'"))
-        assertTrue(policy.contains("object-src 'none'"))
-        assertTrue(policy.contains("img-src 'self' data: https://*.kugou.com https://*.kugou.net"))
-    }
-}

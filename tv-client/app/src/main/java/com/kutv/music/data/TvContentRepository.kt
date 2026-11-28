@@ -4,6 +4,8 @@ import com.kutv.music.core.model.AlbumDetail
 import com.kutv.music.core.model.ArtistDetail
 import com.kutv.music.core.model.Comment
 import com.kutv.music.core.model.CommentTarget
+import com.kutv.music.core.model.PlaylistCategory
+import com.kutv.music.core.model.RadioStation
 import com.kutv.music.core.model.ContentCard
 import com.kutv.music.core.model.ContentDetail
 import com.kutv.music.core.model.ContentKind
@@ -25,6 +27,13 @@ import com.kutv.music.application.content.ShareProjection
 
 interface TvContentRepository {
     suspend fun explore(): Result<ExploreContent>
+    suspend fun playlistCategories(): Result<List<PlaylistCategory>> = Result.success(emptyList())
+    suspend fun categoryPlaylists(id: Int): Result<List<ContentCard>> = Result.success(emptyList())
+    suspend fun gallery(): Result<ExploreContent> = explore()
+
+    suspend fun stations(): Result<List<RadioStation>> = Result.success(emptyList())
+    suspend fun stationTracks(station: RadioStation): Result<List<Track>> = Result.success(emptyList())
+
     suspend fun dailyRecommendations(): Result<List<Track>>
     suspend fun privateFm(): Result<List<Track>>
     suspend fun discardPrivateFm(trackId: String): Result<Unit>

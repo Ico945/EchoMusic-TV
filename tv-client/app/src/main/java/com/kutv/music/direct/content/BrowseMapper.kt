@@ -6,6 +6,7 @@ import com.kutv.music.core.model.PagedResult
 import com.kutv.music.core.model.RankingSummary
 import com.kutv.music.core.model.Track
 import com.kutv.music.direct.KugouTrackMapper
+import com.kutv.music.core.model.RadioStation
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -79,6 +80,36 @@ object BrowseMapper {
                 candidates.optJSONObject(index)?.let(::mapRanking)?.let(::add)
             }
         }
+    }
+
+    private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList()
+        else (0 until length()).mapNotNull(::optJSONObject)
+
+    fun playlistCategories(json: JSONObject): List<com.kutv.music.core.model.PlaylistCategory> {
+        val data = json.optJSONObject("data")
+        val groups = json.optJSONArray("data") ?: data?.optJSONArray("list") ?: data?.optJSONArray("info") ?: data?.optJSONArray("tags")
+        return groups.objects().flatMap { it.optJSONArray("son").objects() }.mapNotNull { tag ->
+            val id = optIntOrNull(tag, "tag_id", "id") ?: return@mapNotNull null
+            val name = firstString(tag, "tag_name", "name") ?: return@mapNotNull null
+            com.kutv.music.core.model.PlaylistCategory(id, name)
+        }.distinctBy { it.id }
+    }
+
+    fun stations(json: JSONObject): List<RadioStation> {
+        val data = json.optJSONObject("data")
+        val rows = json.optJSONArray("data") ?: data?.optJSONArray("info") ?: data?.optJSONArray("list")
+        return rows.objects().mapNotNull { item ->
+            val id = firstString(item, "fmid", "fm_id", "id") ?: return@mapNotNull null
+            val name = firstString(item, "fmname", "fm_name", "name") ?: return@mapNotNull null
+            RadioStation(id, item.optInt("fmtype", 2), name, normalizeImage(firstString(item, "imgurl", "img", "img_url", "cover")))
+        }.distinctBy { it.id }
+    }
+
+    fun stationTracks(json: JSONObject): List<Track> {
+        val groups = json.optJSONArray("data") ?: json.optJSONObject("data")?.optJSONArray("list")
+        return groups.objects().flatMap { group ->
+            cardsFromTracks(group.optJSONArray("songs") ?: group.optJSONArray("songlist") ?: group.optJSONArray("song_list"))
+        }.distinctBy { it.id }
     }
 
     fun hotWords(json: JSONObject): List<String> {
@@ -223,6 +254,8 @@ object BrowseMapper {
         return RankingSummary(
             id = id,
             title = firstString(item, "rankname", "rank_name", "name").orEmpty(),
+            previews = (item.optJSONArray("songinfo") ?: item.optJSONArray("songs") ?: item.optJSONArray("song_list"))
+                .objects().mapNotNull { firstString(it, "songname", "song_name", "filename", "name") }.take(3),
             artworkUrl = normalizeImage(firstString(item, "imgurl", "img", "img_cover", "banner_9", "banner", "pic", "bannerurl")),
         )
     }

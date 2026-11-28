@@ -19,6 +19,7 @@ data class KugouCredentials(
     val token: String,
     val vipToken: String? = null,
     val vipType: Int = 0,
+    val t1: String? = null,
 )
 
 data class KugouAccount(

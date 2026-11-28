@@ -1,46 +1,8 @@
-import java.io.File
-import java.security.MessageDigest
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-
-val echoMusicDirInput = providers.gradleProperty("echoMusicDir")
-    .orElse(providers.environmentVariable("ECHO_MUSIC_DIR"))
-    .orNull
-    ?.trim()
-    ?.takeIf(String::isNotEmpty)
-    ?: rootProject.projectDir.resolve("../tv-ui").canonicalPath
-val echoMusicDir = rootProject.file(echoMusicDirInput).canonicalFile
-if (!echoMusicDir.isDirectory) {
-    throw GradleException("The explicit Echo source is not a directory.")
-}
-val echoPackageJson = file("$echoMusicDir/package.json")
-if (!echoPackageJson.isFile) {
-    throw GradleException("The explicit Echo source has no package.json.")
-}
-if (!Regex("\\\"build:tv\\\"\\s*:").containsMatchIn(echoPackageJson.readText())) {
-    throw GradleException("The explicit Echo package.json must define build:tv.")
-}
-val generatedTvUiAssetsDir = layout.buildDirectory.dir("generated/tv-ui").get().asFile
-val bridgeFixtureSource = file("$echoMusicDir/contracts/tv-bridge/v1-fixtures.json")
-if (!bridgeFixtureSource.isFile) {
-    throw GradleException("The explicit Echo source has no Bridge v1 fixture.")
-}
-val generatedBridgeFixtureDir = layout.buildDirectory.dir("generated/bridge-test-fixture").get().asFile
-// WSL exposes WSL_INTEROP/WSL_DISTRO_NAME while still running Linux binaries.
-// Selecting cmd.exe there mixes Windows pnpm with Linux node_modules and makes
-// reproducible WSL builds fail to resolve local tools such as vue-tsc.
-val usesWindowsPnpm = System.getProperty("os.name").contains("Windows", ignoreCase = true)
-val pnpmBuildCommand = if (usesWindowsPnpm) {
-    listOf("cmd.exe", "/d", "/s", "/c", "pnpm build:tv")
-} else {
-    listOf("pnpm", "build:tv")
-}
-
-val echoTvVersion = "0.4.6-r54"
 
 android {
     namespace = "com.kutv.music"
@@ -50,8 +12,8 @@ android {
         applicationId = "com.kutv.music"
         minSdk = 26 // Android 8.0，覆盖绝大多数 TV
         targetSdk = 35
-        versionCode = 20
-        versionName = echoTvVersion
+        versionCode = 25
+        versionName = "0.5.0-native.5"
         // P1（第十轮）：androidTest 正确 Runner（否则 AndroidJUnit4 测试无法被设备发现/运行）
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -94,130 +56,9 @@ android {
         buildConfig = true
     }
 
-    sourceSets {
-        getByName("main") {
-            assets.srcDir(generatedTvUiAssetsDir)
-        }
-        getByName("test") {
-            resources.srcDir(generatedBridgeFixtureDir)
-        }
-    }
-}
-
-val buildTvAssets = tasks.register<Exec>("buildTvAssets") {
-    workingDir(echoMusicDir)
-    commandLine(pnpmBuildCommand)
-    environment("VITE_ECHO_TV_VERSION", echoTvVersion)
-    inputs.property("echoTvVersion", echoTvVersion)
-    inputs.dir(file("$echoMusicDir/src/tv"))
-    inputs.files(
-        file("$echoMusicDir/package.json"),
-        file("$echoMusicDir/pnpm-lock.yaml"),
-        file("$echoMusicDir/tv.html"),
-        file("$echoMusicDir/tsconfig.json"),
-        file("$echoMusicDir/tsconfig.tv.json"),
-        file("$echoMusicDir/vite.tv.config.mts"),
-    )
-    outputs.dir(file("$echoMusicDir/dist-tv"))
-}
-
-val syncTvAssets = tasks.register<Sync>("syncTvAssets") {
-    dependsOn(buildTvAssets)
-    from(file("$echoMusicDir/dist-tv"))
-    into(file("$generatedTvUiAssetsDir/tv-ui"))
-}
-
-fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
-    .digest(bytes)
-    .joinToString("") { "%02x".format(it) }
-
-fun sha256Tree(root: File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    root.walkTopDown()
-        .filter(File::isFile)
-        .sortedBy { it.relativeTo(root).invariantSeparatorsPath }
-        .forEach { source ->
-            digest.update(source.relativeTo(root).invariantSeparatorsPath.toByteArray(Charsets.UTF_8))
-            digest.update(0.toByte())
-            source.inputStream().buffered().use { input ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    digest.update(buffer, 0, count)
-                }
-            }
-            digest.update(0.toByte())
-        }
-    return digest.digest().joinToString("") { "%02x".format(it) }
-}
-
-fun resolveEchoCommit(): String {
-    fun capture(vararg command: String): Pair<Int, String> {
-        val output = providers.exec {
-            commandLine(*command)
-            isIgnoreExitValue = true
-        }
-        return output.result.get().exitValue to output.standardOutput.asText.get().trim()
-    }
-
-    var (exitCode, commit) = capture("git", "-C", echoMusicDir.absolutePath, "rev-parse", "--verify", "HEAD")
-    if (exitCode != 0 && (System.getenv("WSL_INTEROP") != null || System.getenv("WSL_DISTRO_NAME") != null)) {
-        val (pathExitCode, windowsPath) = capture("wslpath", "-w", echoMusicDir.absolutePath)
-        if (pathExitCode == 0) {
-            val fallback = capture("git.exe", "-C", windowsPath, "rev-parse", "--verify", "HEAD")
-            exitCode = fallback.first
-            commit = fallback.second
-        }
-    }
-    if (exitCode != 0 || !Regex("[0-9a-fA-F]{40,64}").matches(commit)) {
-        throw GradleException("The explicit Echo source must be a Git worktree.")
-    }
-    return commit.lowercase()
-}
-
-val echoCommit = providers.provider(::resolveEchoCommit)
-val provenanceFile = file("$generatedTvUiAssetsDir/tv-ui/playback-gate-provenance.json")
-val writeTvAssetProvenance = tasks.register("writeTvAssetProvenance") {
-    dependsOn(syncTvAssets)
-    inputs.dir(file("$echoMusicDir/dist-tv"))
-    inputs.property("echoCommit", echoCommit)
-    inputs.property("echoCanonicalPath", echoMusicDir.canonicalPath)
-    outputs.file(provenanceFile)
-    doLast {
-        val canonicalSource = echoMusicDir.canonicalPath.replace(File.separatorChar, '/')
-        val content = """
-            {"schemaVersion":1,"echoCommit":"${echoCommit.get()}","echoPathSha256":"${sha256Hex(canonicalSource.toByteArray(Charsets.UTF_8))}","distSha256":"${sha256Tree(file("$echoMusicDir/dist-tv"))}"}
-        """.trimIndent() + System.lineSeparator()
-        provenanceFile.parentFile.mkdirs()
-        provenanceFile.writeText(content, Charsets.UTF_8)
-    }
-}
-
-val syncBridgeTestFixture = tasks.register<Sync>("syncBridgeTestFixture") {
-    from(bridgeFixtureSource) {
-        into("tv-bridge")
-    }
-    into(generatedBridgeFixtureDir)
-}
-
-tasks.configureEach {
-    if (
-        name == "mergeDebugAssets" ||
-        name == "mergeReleaseAssets" ||
-        name.startsWith("lint") ||
-        name.contains("Lint")
-    ) {
-        dependsOn(writeTvAssetProvenance)
-    }
-    if (name.startsWith("process") && name.endsWith("UnitTestJavaRes")) {
-        dependsOn(syncBridgeTestFixture)
-    }
 }
 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-    dependsOn(syncBridgeTestFixture)
-    systemProperty("echo.bridge.fixture", bridgeFixtureSource.absolutePath)
     systemProperty("tv.main.source", file("src/main/java").absolutePath)
 }
 
@@ -231,13 +72,12 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
-    implementation("androidx.webkit:webkit:1.16.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
 
     // Media3 播放
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-common:1.5.1")
-    implementation("androidx.media3:media3-ui:1.5.1")
 
     // QR 生成（扫码登录展示）
     implementation("com.google.zxing:core:3.5.3")

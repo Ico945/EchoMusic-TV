@@ -11,23 +11,6 @@ import org.junit.Test
 
 /** Opt-in anonymous production home check. Reports schema/counts, never response values or URLs. */
 class KugouHomeLiveSmokeTest {
-    @Test fun productionHomeRendersRealCardsAndAcceptsDpadFocus() {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("kutvLiveKugou") == "true")
-        ProductionWebViewHarness.launch().use { web ->
-            assertTrue("Real home did not render; this is not a fixture-backed check",
-                web.waitFor("document.querySelector('[data-focus-id=hero-play]') !== null", 20_000L))
-            assertTrue(web.bool("document.querySelectorAll('.music-card').length > 0"))
-            assertTrue(web.focus("[data-focus-id=nav-home]"))
-            web.dispatchKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
-            assertTrue(web.waitFor("document.activeElement?.dataset.focusId === 'hero-play'"))
-            web.dispatchKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
-            assertTrue(web.waitFor("document.activeElement?.dataset.focusId === 'nav-home'"))
-            assertTrue(web.bool("document.querySelector('.home-error') === null"))
-            assertTrue("Real artwork did not load through the production WebView policy",
-                web.waitFor("Array.from(document.querySelectorAll('.hero-art img, .music-card img')).some(img => img.complete && img.naturalWidth > 0)", 15_000L))
-        }
-    }
-
     @Test fun anonymousHomeContainsRealTracks() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("kutvLiveKugou") == "true")
         AppGraph.initialize(InstrumentationRegistry.getInstrumentation().targetContext)

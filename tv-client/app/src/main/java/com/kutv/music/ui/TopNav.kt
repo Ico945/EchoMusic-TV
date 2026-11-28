@@ -1,161 +1,111 @@
 package com.kutv.music.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
-import androidx.tv.material3.Glow
-import androidx.tv.material3.Surface
-import androidx.tv.material3.SurfaceDefaults
-import com.kutv.music.ui.theme.TvDesignTokens
-
-/**
- * 顶层导航（spec §4 顶部导航 + §5.1 玻璃材质规则）：
- * 半透明玻璃底、6 个栏目（推荐/新内容/广播/资料库/搜索/正在播放）。
- * 每个栏目为 TV Material Card：焦点态放大 1.06 + 焦点环 + 光晕，选中态高亮。
- */
-@Composable
-fun TopNav(selected: String, onSelect: (String) -> Unit) {
-    val destination = TopDestination.entries.firstOrNull { it.label == selected } ?: TopDestination.HOME
-    TopNav(
-        selected = destination,
-        accountLabel = "登录",
-        onDestinationChange = { onSelect(it.label) },
-        onAccountClick = {},
-    )
-}
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
+import com.kutv.music.R
+import com.kutv.music.ui.theme.*
 
 @Composable
-fun TopNav(
-    selected: TopDestination,
-    accountLabel: String,
-    onDestinationChange: (TopDestination) -> Unit,
-    onAccountClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    searchNavFocusRequester: FocusRequester? = null,
-) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(74.dp),
-        shape = RoundedCornerShape(24.dp),
-        colors = SurfaceDefaults.colors(
-            containerColor = Color(0xB51B1D24),
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                "KU·TV",
-                color = Color.White,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.padding(horizontal = 10.dp),
-            )
-            TopDestination.entries.forEach { destination ->
-                TopNavItem(
-                    title = destination.label,
-                    selected = destination == selected,
-                    onClick = { onDestinationChange(destination) },
-                    modifier = Modifier
-                        .testTag("top-nav-${destination.name}")
-                        .let { base ->
-                            if (destination == TopDestination.SEARCH && searchNavFocusRequester != null) {
-                                base.focusRequester(searchNavFocusRequester)
-                            } else {
-                                base
-                            }
-                        },
-                )
+internal fun TopNav(focus: ShellFocus, accountOpen: Boolean, page: TopDestination, accountLabel: String,
+    navigate: (TopDestination) -> Unit, account: () -> Unit, modifier: Modifier = Modifier) {
+    val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    var entered by remember(focus) { mutableStateOf(false) }
+    LaunchedEffect(focus, windowFocused) {
+        if (windowFocused && !entered) {
+            inputMode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
+            entered = focus.top()
+            if (!entered) { withFrameNanos { }; entered = focus.top() }
+        }
+    }
+    var hovered by remember { mutableStateOf<TopDestination?>(null) }
+    var directional by remember { mutableStateOf(false) }
+    val activePage by rememberUpdatedState(page)
+    val select by rememberUpdatedState(navigate)
+    LaunchedEffect(hovered) {
+        val target = hovered ?: return@LaunchedEffect
+        if (directional && target != page) {
+            kotlinx.coroutines.delay(160)
+            if (directional && activePage != target) select(target)
+        }
+    }
+    Box(modifier.fillMaxWidth().height(46.dp)
+        .onFocusChanged { if (!it.hasFocus) directional = false }.focusGroup()
+        .onPreviewKeyEvent {
+            if (it.type == KeyEventType.KeyDown && (it.key == Key.DirectionLeft || it.key == Key.DirectionRight)) {
+                focus.pendingEntry = false
+                focus.entryRevision++
+                directional = true
             }
-            Box(Modifier.weight(1f))
-            TopNavItem(
-                title = accountLabel,
-                selected = false,
-                onClick = onAccountClick,
-                modifier = Modifier.testTag("top-nav-account"),
-            )
+            if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown) {
+                val target = hovered
+                if (target != null && target != page) {
+                    directional = false
+                    navigate(target)
+                    focus.pendingEntry = true
+                } else if (focus.scrollToEntry != null) {
+                    focus.scrollToEntry?.invoke()
+                } else if (focus.firstContent?.requestFocus() != true && !focus.enterContent()) {
+                    focus.pendingEntry = true
+                }
+                true
+            } else false
+        }.padding(horizontal = 13.dp)) {
+        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+            // Three audio levels form the Echo mark at any TV density.
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                listOf(10, 19, 14).forEach { Box(Modifier.size(3.dp, it.dp).background(glass.accent, pillShape)) }
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("EchoMusic", color = glass.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Row(Modifier.align(Alignment.Center).height(46.dp).glassSurface(pillShape).padding(horizontal = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TopDestination.tabs.forEach { item ->
+                val selected = !accountOpen && item == page
+                // Each tab owns its restoration scope. A highlighted neighbour must never
+                // intercept a request directed to the committed tab from below.
+                Box(Modifier.focusRestorer(focus.tabs.getValue(item)).focusGroup()) {
+                    GlassAction({ navigate(item) }, Modifier.size(68.dp, 36.dp).semantics { this.selected = selected }
+                        .onFocusChanged {
+                            if (it.isFocused) hovered = item else if (hovered == item) hovered = null
+                        }.focusRequester(focus.tabs.getValue(item)).testTag("top-nav-${item.name}"),
+                        selected = selected, material = false) {
+                        Text(item.label, color = glass.ink, fontSize = 16.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                        if (selected) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp)
+                            .size(12.dp, 2.dp).background(glass.accent, pillShape))
+                    }
+                }
+            }
+        }
+        Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            NavIcon("搜索", R.drawable.ic_nav_search, "search", !accountOpen && page == TopDestination.SEARCH) { navigate(TopDestination.SEARCH) }
+            NavIcon(accountLabel, R.drawable.ic_nav_user, "account", accountOpen, account)
+            NavIcon("设置", R.drawable.ic_nav_settings, "settings", !accountOpen && page == TopDestination.SETTINGS) { navigate(TopDestination.SETTINGS) }
         }
     }
 }
 
 @Composable
-private fun TopNavItem(
-    title: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(
-        onClick = onClick,
-        modifier = modifier.height(46.dp),
-        shape = CardDefaults.shape(
-            RoundedCornerShape(TvDesignTokens.RADIUS_NAV_DP.dp),
-        ),
-        colors = CardDefaults.colors(
-            containerColor = if (selected) {
-                Color.White.copy(alpha = 0.16f)
-            } else {
-                Color.Transparent
-            },
-            focusedContainerColor = Color.White.copy(alpha = 0.20f),
-        ),
-        scale = CardDefaults.scale(focusedScale = TvDesignTokens.FOCUS_SCALE),
-        border = CardDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, Color(TvDesignTokens.FOCUS_RING)),
-                shape = RoundedCornerShape(TvDesignTokens.RADIUS_NAV_DP.dp),
-            ),
-        ),
-        glow = CardDefaults.glow(
-            focusedGlow = Glow(
-                elevationColor = Color(TvDesignTokens.FOCUS_RING).copy(alpha = 0.45f),
-                elevation = TvDesignTokens.FOCUS_SHADOW_DP.dp,
-            ),
-        ),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .padding(horizontal = 17.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                title,
-                color = if (selected) {
-                    Color.White
-                } else {
-                    Color(TvDesignTokens.TEXT_PRIMARY)
-                },
-                fontSize = 16.sp,
-                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-            )
-        }
+private fun NavIcon(label: String, icon: Int, tag: String, selected: Boolean, onClick: () -> Unit) {
+    GlassAction(onClick, Modifier.size(34.dp).semantics { this.selected = selected }.testTag("top-nav-$tag"), selected = selected, material = false) {
+        Icon(painterResource(icon), label, Modifier.size(18.dp), tint = if (selected) glass.accent else glass.ink)
     }
 }

@@ -1,6 +1,15 @@
 package com.kutv.music
 
 import android.content.Context
+import androidx.media3.session.MediaController
+import com.kutv.music.application.auth.AuthUseCases
+import com.kutv.music.application.playback.Media3PlayerPort
+import com.kutv.music.application.playback.MusicRepositoryLyricsRepository
+import com.kutv.music.application.playback.PlaybackControllerFacade
+import com.kutv.music.application.playback.PlaybackErrorRuntime
+import com.kutv.music.application.playback.PlaybackQueueRuntimeCommands
+import com.kutv.music.application.settings.TvSettingsRepository
+import kotlinx.coroutines.CoroutineScope
 import com.kutv.music.application.auth.AndroidQrImageRenderer
 import com.kutv.music.application.content.SharePresentationUseCase
 import com.kutv.music.data.KugouDirectMusicRepository
@@ -64,6 +73,25 @@ object AppGraph {
     val playbackOwnership = PlaybackOwnership()
     val mvResolverAdmission = MvResolverAdmission()
 
+    lateinit var authUseCases: AuthUseCases
+        private set
+
+    lateinit var settingsRepository: TvSettingsRepository
+        private set
+
+    fun createPlaybackFacade(controller: MediaController, scope: CoroutineScope) = PlaybackControllerFacade(
+        player = Media3PlayerPort(controller),
+        queueCommands = PlaybackQueueRuntimeCommands(directApi::track),
+        lyricsRepository = MusicRepositoryLyricsRepository(musicRepository),
+        scope = scope,
+        errorStore = PlaybackErrorRuntime.store,
+        queueHash = { id ->
+            val queue = com.kutv.music.player.PlaybackQueueRuntime.currentSnapshot()
+            val source = queue.queue.getOrNull(queue.currentIndex)?.takeIf { it.id == id }?.source ?: directApi.track(id)?.source
+            (source as? com.kutv.music.core.model.PlaybackSource.Kugou)?.hash
+        },
+    )
+
     fun initialize(context: Context) {
         if (initialized) return
         synchronized(this) {
@@ -77,8 +105,9 @@ object AppGraph {
             )
             httpClient = client
             val registrar = KugouDeviceRegistrar(deviceStore, client)
-            val auth = KugouDirectAuth(client)
+            val auth = KugouDirectAuth(client, deviceStore::getOrCreate)
             sessionManager = KugouSessionManager(auth, credentialStore)
+            authUseCases = AuthUseCases(sessionManager, AndroidQrImageRenderer::render)
             directApi = KugouDirectApi(
                 executor = client,
                 credentialProvider = credentialStore::loadCredentials,
@@ -108,6 +137,7 @@ object AppGraph {
                 api = KugouLibraryApi(
                     executor = client,
                     rawExecutor = client,
+                    sessionManager = sessionManager,
                     credentialsProvider = credentialStore::loadCredentials,
                     deviceProvider = deviceStore::getOrCreate,
                 ),
@@ -120,9 +150,8 @@ object AppGraph {
                 detailDomain = detailDomain,
                 libraryDomain = libraryDomain,
             )
-            val tvPreferences = com.kutv.music.application.settings.TvSettingsRepository(
-                com.kutv.music.direct.SharedPreferencesDirectKeyValueStore(appContext))
-            playbackResolver = KugouDirectPlaybackResolver(directApi) { tvPreferences.get().defaultQuality }
+            settingsRepository = TvSettingsRepository(SharedPreferencesDirectKeyValueStore(appContext))
+            playbackResolver = KugouDirectPlaybackResolver(directApi) { settingsRepository.get().defaultQuality }
             playbackResumeStore = EncryptedPlaybackResumeStore(appContext)
             initialized = true
         }

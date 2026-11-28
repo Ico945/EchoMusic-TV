@@ -1,0 +1,292 @@
+package com.kutv.music.ui
+
+import android.app.Application
+import android.content.ComponentName
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import com.kutv.music.AppGraph
+import com.kutv.music.application.playback.PlaybackControllerFacade
+import com.kutv.music.core.model.*
+import kotlinx.coroutines.sync.withLock
+import com.kutv.music.player.MusicService
+import com.kutv.music.player.PlaybackQueueRuntime
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class DataConnection { STARTING, READY, FAILED }
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class NativeMusicViewModel(application: Application) : AndroidViewModel(application) {
+    val music get() = AppGraph.musicRepository
+    val content get() = AppGraph.tvContentRepository
+    val auth get() = AppGraph.authUseCases
+    val session get() = AppGraph.sessionManager.state
+    val settings get() = AppGraph.settingsRepository
+
+    private val connected = MutableStateFlow<PlaybackControllerFacade?>(null)
+    val playback = connected.asStateFlow()
+    private var connecting: ListenableFuture<MediaController>? = null
+    private var ready = CompletableDeferred<PlaybackControllerFacade?>()
+    private val feedback = MutableStateFlow<String?>(null)
+    val message = feedback.asStateFlow()
+
+    private val data = MutableStateFlow(DataConnection.STARTING)
+    val dataConnection = data.asStateFlow()
+
+    private var started = false
+
+    fun start() {
+        if (started) return
+        started = true
+        initializeData()
+    }
+
+    fun retryData() {
+        if (data.value == DataConnection.FAILED) initializeData()
+    }
+
+    private fun initializeData() {
+        data.value = DataConnection.STARTING
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { AppGraph.initialize(getApplication()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                data.value = DataConnection.FAILED
+                return@launch
+            }
+            data.value = DataConnection.READY
+            connect()
+            try {
+                auth.restore()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                feedback.value = "账号状态暂时无法更新"
+            }
+        }
+    }
+
+    private fun connect() {
+        if (connecting != null || connected.value != null) return
+        val context = getApplication<Application>()
+        val token = SessionToken(context, ComponentName(context, MusicService::class.java))
+        val completion = CompletableDeferred<PlaybackControllerFacade?>()
+        ready = completion
+        val future = MediaController.Builder(context, token)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    if (ready === completion) releaseConnection()
+                }
+            }).buildAsync()
+        connecting = future
+        future.addListener({
+            if (connecting === future) {
+                connecting = null
+                val facade = runCatching { AppGraph.createPlaybackFacade(future.get(), viewModelScope) }.getOrNull()
+                if (facade == null) MediaController.releaseFuture(future)
+                connected.value = facade
+                completion.complete(facade)
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    fun command(action: suspend PlaybackControllerFacade.() -> Boolean) {
+        if (data.value != DataConnection.READY) return
+        viewModelScope.launch {
+            connect()
+            val facade = ready.await()
+            if (facade == null) feedback.value = "播放服务连接失败，请重试" else facade.action()
+        }
+    }
+
+    private val openPlayer = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    val playerRequests = openPlayer.receiveAsFlow()
+
+    fun play(track: Track, tracks: List<Track>) {
+        radioJob?.cancel()
+        command { playSelection(track, tracks) { openPlayer.trySend(Unit) } }
+    }
+
+    private val feed = MutableStateFlow(BrowseFeeds())
+    internal val browse = feed.asStateFlow()
+    private var browseJob: kotlinx.coroutines.Job? = null
+    private var browseOwner: String? = null
+
+    fun loadBrowse(user: String?) {
+        if (browseJob != null && browseOwner == user) return
+        browseOwner = user
+        refreshBrowse()
+    }
+
+    fun retryBrowse() = refreshBrowse()
+
+    private fun refreshBrowse() {
+        browseJob?.cancel()
+        feed.value = BrowseFeeds()
+        browseJob = viewModelScope.launch {
+            launch {
+                val home = withContext(Dispatchers.IO) { music.home() }.getOrNull()
+                feed.update { it.copy(home = home, homeReady = true) }
+            }
+            launch {
+                val gallery = withContext(Dispatchers.IO) { content.gallery() }.getOrNull()
+                feed.update { it.copy(gallery = gallery, galleryReady = true) }
+            }
+            launch {
+                val stations = withContext(Dispatchers.IO) { content.stations() }.getOrNull().orEmpty()
+                feed.update { it.copy(stations = stations, radioReady = true) }
+            }
+        }
+    }
+
+    private var radioJob: kotlinx.coroutines.Job? = null
+    fun playStation(station: RadioStation) {
+        radioJob?.cancel()
+        radioJob = viewModelScope.launch {
+            val tracks = withContext(Dispatchers.IO) { content.stationTracks(station) }.getOrNull().orEmpty()
+            if (tracks.isEmpty()) notifyUser("电台暂时不可用，请稍后再试")
+            else command { playQueue(tracks.map(Track::id).distinct(), 0) }
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            try {
+                auth.logout()
+                try {
+                    PlaybackQueueRuntime.clear()?.await()
+                } finally {
+                    withContext(NonCancellable + Dispatchers.IO) { AppGraph.playbackResumeStore.clear() }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                feedback.value = "账号或播放记录清理失败，请重试"
+            }
+        }
+    }
+
+    fun notifyUser(text: String) { feedback.value = text }
+    fun boundTrack(id: String): Track? = AppGraph.directApi.track(id)
+
+    private val videoMatches = android.util.LruCache<String, String>(96)
+
+    suspend fun matchingVideo(track: Track): String? {
+        track.mvId?.let { return it }
+        if (track.source !is PlaybackSource.Kugou) return null
+        val key = track.favoriteKey()
+        videoMatches.get(key)?.let { return it.ifBlank { null } }
+        val artist = track.artists.firstOrNull() ?: return null
+        val name = track.displayTitle().trim()
+        val query = "$name $artist"
+        val videos = withContext(Dispatchers.IO) { content.search(query, SearchCategory.MV, null) }
+        val matches = videos.getOrNull() ?: return null
+        val match = matches.items.firstOrNull { card ->
+            val title = card.title.substringAfter(" - ").trim()
+            title.equals(name, ignoreCase = true) &&
+                (card.subtitle.equals(artist, ignoreCase = true) || card.title.substringBefore(" - ").equals(artist, ignoreCase = true))
+        }?.id
+        videoMatches.put(key, match.orEmpty())
+        return match
+    }
+
+    private val addedFavorites = MutableStateFlow<List<Track>>(emptyList())
+    val favoriteAdditions = addedFavorites.asStateFlow()
+    private val liked = MutableStateFlow<Set<String>?>(null)
+    val favoriteKeys = liked.asStateFlow()
+    private var favoriteOwner: String? = null
+    private var loaded = false
+    private val favoriteLock = kotlinx.coroutines.sync.Mutex()
+    private val updating = mutableSetOf<Pair<String, String>>()
+
+    suspend fun loadFavorites(user: String?) {
+        if (favoriteOwner != user) {
+            favoriteOwner = user
+            loaded = false
+            liked.value = null
+            addedFavorites.value = emptyList()
+        }
+        if (user == null) return
+        favoriteLock.withLock {
+            if (loaded || favoriteOwner != user) return
+            val ids = mutableSetOf<String>()
+            val seen = mutableSetOf<String?>()
+            var cursor: String? = null
+            do {
+                if (!seen.add(cursor)) return
+                val page = withContext(Dispatchers.IO) { content.librarySection(LibrarySection.FAVORITE_SONGS, cursor) }.getOrNull() ?: return
+                ids.addAll(page.items.map { boundTrack(it.id)?.favoriteKey() ?: it.id })
+                cursor = page.nextCursor
+            } while (cursor != null && favoriteOwner == user)
+            if (favoriteOwner == user) { liked.value = ids; loaded = true }
+        }
+    }
+
+    fun toggleFavorite(track: Track, user: String) {
+        val key = user to track.favoriteKey()
+        if (!updating.add(key)) return
+        viewModelScope.launch {
+            try {
+                loadFavorites(user)
+                if (favoriteOwner != user) return@launch
+                if (!loaded) { notifyUser("收藏同步失败，请重试"); return@launch }
+                val add = key.second !in liked.value.orEmpty()
+                AppGraph.directApi.rememberTracks(listOf(track))
+                content.favoriteWithRequestId(java.util.UUID.randomUUID().toString(),
+                    MutationTarget(ContentKind.SONG, track.id), add).fold({
+                    if (favoriteOwner == user) {
+                        val remaining = addedFavorites.value.filterNot { it.favoriteKey() == key.second }
+                        addedFavorites.value = if (add) listOf(track) + remaining else remaining
+                        liked.value = if (add) liked.value.orEmpty() + key.second else liked.value.orEmpty() - key.second
+                        notifyUser(if (add) "已添加到红心收藏" else "已取消收藏")
+                    }
+                }, { cause ->
+                    if (favoriteOwner == user) notifyUser(cause.message?.takeIf { cause is com.kutv.music.direct.KugouNetworkException }
+                        ?: "收藏更新失败，请重试")
+                })
+            } finally { updating.remove(key) }
+        }
+    }
+
+    fun handleMedia(event: android.view.KeyEvent): Boolean {
+        val command: suspend com.kutv.music.application.playback.PlaybackControllerFacade.() -> Boolean =
+            when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { -> toggle() }
+                android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> { -> setPlaying(true) }
+                android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> { -> setPlaying(false) }
+                android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { -> next() }
+                android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { -> previous() }
+                else -> return false
+            }
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) command(command)
+        return true
+    }
+
+    fun dismissMessage() { feedback.value = null }
+
+    private fun releaseConnection() {
+        ready.complete(null)
+        val pending = connecting
+        connecting = null
+        val facade = connected.value
+        connected.value = null
+        pending?.let(MediaController::releaseFuture)
+        facade?.close()
+    }
+
+    override fun onCleared() { releaseConnection() }
+}

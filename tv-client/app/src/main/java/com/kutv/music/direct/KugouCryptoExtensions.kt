@@ -36,16 +36,17 @@ object KugouCryptoExtensions {
         val tempKey = (optKey ?: randomString(16, random)).lowercase()
         val key = KugouSigner.md5(tempKey)
         val iv = key.substring(key.length - 16)
+        return AesCiphertext(tempKey, encryptWithKey(plain, key, iv))
+    }
+
+    internal fun encryptWithKey(plain: String, key: String, iv: String = key.takeLast(16)): String {
         val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
         cipher.init(
             Cipher.ENCRYPT_MODE,
             SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"),
             IvParameterSpec(iv.toByteArray(Charsets.UTF_8)),
         )
-        return AesCiphertext(
-            key = tempKey,
-            str = cipher.doFinal(plain.toByteArray(Charsets.UTF_8)).toHex(),
-        )
+        return cipher.doFinal(plain.toByteArray(Charsets.UTF_8)).toHex()
     }
 
     fun cryptoAesDecrypt(hex: String, tempKey: String): Any {

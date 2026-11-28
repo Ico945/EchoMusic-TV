@@ -1,5 +1,6 @@
 package com.kutv.music.data.content
 
+import com.kutv.music.core.model.RadioStation
 import com.kutv.music.core.model.ContentCard
 import com.kutv.music.core.model.ContentKind
 import com.kutv.music.core.model.ExploreContent
@@ -29,9 +30,10 @@ class KugouBrowseDomain(
     private val rememberTracks: (List<Track>) -> List<Track>,
     private val trackLookup: (String) -> Track?,
 ) {
-    suspend fun explore(): Result<ExploreContent> = capture {
+    suspend fun explore(includeSongs: Boolean = true): Result<ExploreContent> = capture {
         coroutineScope {
             val songsDeferred = async { section {
+                if (!includeSongs) return@section emptyList()
                 val json = api.newSongs(1)
                 val cards = mapper.cardPage(json, ContentKind.SONG, "").items
                 rememberTracks(mapper.cardsFromTracks(json))
@@ -73,6 +75,16 @@ class KugouBrowseDomain(
         throw cancelled
     } catch (error: Exception) {
         Result.failure(error)
+    }
+
+    suspend fun playlistCategories() = capture { mapper.playlistCategories(api.playlistCategories()) }
+    suspend fun categoryPlaylists(id: Int) = capture {
+        mapper.cardPage(api.newPlaylists(1, id), ContentKind.PLAYLIST, "playlist:").items
+    }
+
+    suspend fun stations() = capture { mapper.stations(api.stations()) }
+    suspend fun stationTracks(station: RadioStation) = capture {
+        rememberTracks(mapper.stationTracks(api.stationTracks(station.id, station.type)))
     }
 
     suspend fun dailyRecommendations(): Result<List<Track>> = runCatching {

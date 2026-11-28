@@ -9,6 +9,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BrowseMapperTest {
+    @Test fun galleryMetadataMapsRankPreviewsCategoriesAndRadioQueues() {
+        val charts = org.json.JSONObject("""{"data":{"info":[{"rankid":3,"rankname":"飙升榜",
+            "songinfo":[{"filename":"甲 - 春潮"},{"songname":"夜色"}]}]}}""")
+        org.junit.Assert.assertEquals(listOf("甲 - 春潮", "夜色"), BrowseMapper.rankings(charts).single().previews)
+        val groups = org.json.JSONObject("""{"data":[{"son":[{"tag_id":5,"tag_name":"粤语"},{"id":5,"name":"粤语"}]}]}""")
+        org.junit.Assert.assertEquals(5, BrowseMapper.playlistCategories(groups).single().id)
+        val stations = org.json.JSONObject("""{"data":[{"fmid":"8","fmtype":2,"fmname":"民谣","imgurl":"https://example.org/{size}.jpg"}]}""")
+        org.junit.Assert.assertEquals("https://example.org/400.jpg", BrowseMapper.stations(stations).single().artwork)
+        val queue = org.json.JSONObject("""{"data":[{"fmid":"8","songs":[{"album_audio_id":15,"name":"甲 - 春潮","hash":"h"}]}]}""")
+        org.junit.Assert.assertEquals("15", BrowseMapper.stationTracks(queue).single().id)
+    }
+
     @Test fun `search album and author PascalCase records do not disappear during mapping`() {
         val albums = BrowseMapper.cardPage(JSONObject("""{"data":{"lists":[{"AlbumId":81,"AlbumName":"Album","SingerName":"Artist","Image":"http://imge.kugou.com/{size}/a.jpg"}]}}"""), ContentKind.ALBUM, "album:").items
         assertEquals("album:81", albums.single().id)

@@ -18,6 +18,7 @@ internal fun parseKugouCredentials(data: JSONObject, allowNumericUserId: Boolean
         userId = userId,
         token = token,
         vipToken = kugouJsonText(data.opt("vip_token")),
+        t1 = kugouJsonText(data.opt("t1")),
         vipType = data.optInt("vip_type", 0),
     )
 }

@@ -7,9 +7,9 @@ import org.junit.Test
 class TvDesignTokensUnitTest {
 
     @Test
-    fun topNavigationContainsSixDestinationsInProductOrder() {
+    fun topNavigationContainsThreeDestinationsInProductOrder() {
         assertEquals(
-            listOf("推荐", "新内容", "广播", "资料库", "正在播放", "搜索"),
+            listOf("推荐", "发现", "我的"),
             TvDesignTokens.TOP_NAV_ITEMS,
         )
     }

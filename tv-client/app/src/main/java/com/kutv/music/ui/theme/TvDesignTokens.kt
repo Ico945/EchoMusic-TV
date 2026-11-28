@@ -35,7 +35,7 @@ object TvDesignTokens {
     const val METADATA_SP = 16f
 
     // ---- 圆角（dp）----
-    const val RADIUS_CARD_DP = 16f
+    const val RADIUS_CARD_DP = 22f
     const val RADIUS_HERO_DP = 24f
     const val RADIUS_NAV_DP = 12f
 
@@ -49,10 +49,17 @@ object TvDesignTokens {
     // ---- 焦点动效（spec §5.4）----
     const val FOCUS_SCALE = 1.06f
     const val FOCUS_SHADOW_DP = 12f
-    const val FOCUS_TRANSITION_MS = 200L
+    const val FOCUS_TRANSITION_MS = 210L
+    const val HERO_FOCUS_SCALE = 1.05f
+    const val AMBIENT_TRANSITION_MS = 800
+    const val GLASS_EDGE_DP = 1f
+    const val FOCUS_EDGE_DP = 2f
+    const val LIST_BOTTOM_DP = 132
+    const val LIGHT_BASE = 0xFFEEF2F7L
+    const val LIGHT_INK = 0xFF111827L
 
-    // ---- 顶层导航（第一版规格 §4；固定六栏目）----
-    val TOP_NAV_ITEMS = listOf("推荐", "新内容", "广播", "资料库", "正在播放", "搜索")
+    // ---- 顶层导航（第一版规格 §4；三个主栏目）----
+    val TOP_NAV_ITEMS = listOf("推荐", "发现", "我的")
 
     // ---- 横幅/封面动态调色板（高光/主色/深底 三色渐变，确定性，spec §5.2）----
     val HERO_PALETTES: List<List<Long>> = listOf(

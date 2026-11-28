@@ -1,6 +1,7 @@
 package com.kutv.music.ui
 
-import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -15,11 +16,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,130 +26,93 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.graphics.createBitmap
-import androidx.tv.material3.Button
+import com.kutv.music.ui.theme.*
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
-import com.kutv.music.direct.KugouQrState
-import com.kutv.music.direct.KugouSessionManager
 import com.kutv.music.direct.KugouSessionState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.kutv.music.application.auth.AuthProjection
+import com.kutv.music.application.auth.AuthUseCases
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Composable
 fun LoginPanel(
-    visible: Boolean,
-    sessionManager: KugouSessionManager,
+    auth: AuthUseCases,
+    account: KugouSessionState.LoggedIn?,
+    onLogout: () -> Unit,
     onDismiss: () -> Unit,
-    onLoggedIn: () -> Unit,
 ) {
-    if (!visible) return
-    val sessionState by sessionManager.state.collectAsState()
-    var error by remember(visible) { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     val actionFocusRequester = remember { FocusRequester() }
+    val owner = LocalLifecycleOwner.current
+    var projection by remember { mutableStateOf<AuthProjection?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    val openedForLogin = remember { account == null }
 
-    LaunchedEffect(visible) {
-        if (!visible || sessionManager.state.value is KugouSessionState.LoggedIn) return@LaunchedEffect
-        error = null
-        runCatching { sessionManager.beginQr() }
-            .onFailure { error = "二维码获取失败，请检查网络和电视日期时间" }
-    }
-
-    val pendingKey = (sessionState as? KugouSessionState.QrPending)?.session?.key
-    LaunchedEffect(visible, pendingKey) {
-        if (!visible || pendingKey == null) return@LaunchedEffect
-        while (visible && (sessionManager.state.value as? KugouSessionState.QrPending)?.session?.key == pendingKey) {
-            delay(3_000)
-            val pending = sessionManager.state.value as? KugouSessionState.QrPending ?: break
-            if (pending.session.key != pendingKey) break
-            if (pending.qrState is KugouQrState.Expired) break
-            runCatching { sessionManager.pollCurrentQr() }
-                .onSuccess { state ->
-                    if (state is KugouQrState.Confirmed) {
-                        onLoggedIn()
-                        onDismiss()
+    LaunchedEffect(account) { if (!openedForLogin && account == null) onDismiss() }
+    if (openedForLogin) {
+        DisposableEffect(auth) { onDispose { auth.cancel() } }
+        LaunchedEffect(auth, attempt, owner) {
+            var started = false
+            error = null
+            projection = null
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                try {
+                    var result = if (started) auth.current() else auth.beginQr()
+                    started = true
+                    projection = result
+                    while (result.state == "qrPending" || result.state == "scanned") {
+                        delay(2_000)
+                        result = auth.pollOnce()
+                        projection = result
                     }
+                    if (result.state == "loggedIn") onDismiss()
+                    if (result.state == "expired") error = "二维码已过期，请重新获取"
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    error = "二维码获取失败，请检查网络后重试"
                 }
-                .onFailure { error = "登录状态更新失败，正在等待重试" }
+            }
         }
     }
-
-    LaunchedEffect(sessionState, error) {
-        delay(80)
-        runCatching { actionFocusRequester.requestFocus() }
-    }
-
-    val dismissLogin = {
-        sessionManager.cancelQr()
-        onDismiss()
-    }
     Dialog(
-        onDismissRequest = dismissLogin,
+        onDismissRequest = onDismiss,
         properties = DialogProperties(
             dismissOnBackPress = true,
             dismissOnClickOutside = false,
+            securePolicy = SecureFlagPolicy.SecureOn,
             usePlatformDefaultWidth = false,
         ),
     ) {
+        LaunchedEffect(projection?.state, error, account != null) { actionFocusRequester.requestFocus() }
         Box(
             modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.78f)),
             contentAlignment = Alignment.Center,
         ) {
             Surface(
                 modifier = Modifier.width(780.dp).padding(20.dp),
-                shape = RoundedCornerShape(32.dp),
-                colors = SurfaceDefaults.colors(containerColor = Color(0xF21A1D24)),
+                shape = glassShape,
+                colors = SurfaceDefaults.colors(containerColor = glass.base),
             ) {
-                when (val state = sessionState) {
-                    is KugouSessionState.LoggedIn -> AccountContent(
-                        state = state,
-                        focusRequester = actionFocusRequester,
-                        onLogout = {
-                            scope.launch {
-                                sessionManager.logout()
-                                onLoggedIn()
-                                onDismiss()
-                            }
-                        },
-                        onDismiss = onDismiss,
-                    )
-
-                    is KugouSessionState.QrPending -> QrContent(
-                        state = state,
-                        error = error,
-                        focusRequester = actionFocusRequester,
-                        onRefresh = {
-                            scope.launch {
-                                error = null
-                                runCatching { sessionManager.beginQr() }
-                                    .onFailure { error = "二维码获取失败，请检查网络和电视日期时间" }
-                            }
-                        },
-                        onDismiss = dismissLogin,
-                    )
-
-                    else -> LoadingLoginContent(
-                        error = error,
-                        focusRequester = actionFocusRequester,
-                        onRetry = {
-                            scope.launch {
-                                error = null
-                                runCatching { sessionManager.beginQr() }
-                                    .onFailure { error = "二维码获取失败，请检查网络和电视日期时间" }
-                            }
-                        },
-                        onDismiss = dismissLogin,
-                    )
+                val pending = projection
+                when {
+                    account != null -> AccountContent(account, actionFocusRequester,
+                        onLogout = { onLogout(); onDismiss() }, onDismiss = onDismiss)
+                    pending?.qrImageDataUrl != null && error == null ->
+                        QrContent(pending, actionFocusRequester, onDismiss)
+                    else -> LoadingLoginContent(error, actionFocusRequester, { attempt++ }, onDismiss)
                 }
             }
         }
@@ -159,47 +121,33 @@ fun LoginPanel(
 
 @Composable
 private fun QrContent(
-    state: KugouSessionState.QrPending,
-    error: String?,
+    state: AuthProjection,
     focusRequester: FocusRequester,
-    onRefresh: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val bitmap = remember(state.session.qrUrl) { qrBitmap(state.session.qrUrl, 420) }
+    val bitmap = remember(state.qrImageDataUrl) {
+        val bytes = Base64.decode(requireNotNull(state.qrImageDataUrl).substringAfter(','), Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size).asImageBitmap()
+    }
     Row(
         modifier = Modifier.padding(36.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(32.dp),
     ) {
         Image(
-            painter = BitmapPainter(bitmap.asImageBitmap()),
+            bitmap = bitmap,
             contentDescription = "酷狗登录二维码",
             modifier = Modifier.size(320.dp).background(Color.White, RoundedCornerShape(18.dp)).padding(10.dp),
         )
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("登录酷狗音乐", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Text("使用酷狗概念版 App 扫码", color = Color.White.copy(alpha = 0.68f), fontSize = 17.sp)
-            val message = when (state.qrState) {
-                KugouQrState.Scanned -> "已扫码，请在手机上确认"
-                KugouQrState.Expired -> "二维码已过期"
-                else -> "二维码约 ${state.session.expiresInSeconds} 秒内有效"
-            }
+            Text("登录酷狗音乐", color = glass.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("使用酷狗概念版 App 扫码", color = glass.secondary, fontSize = 17.sp)
             Text(
-                error ?: message,
-                color = if (state.qrState is KugouQrState.Scanned) Color(0xFF62D59B) else Color.White.copy(alpha = 0.54f),
-                fontSize = 14.sp,
+                if (state.state == "scanned") "已扫码，请在手机上确认" else "等待扫码",
+                color = glass.secondary, fontSize = 16.sp,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val showRefresh = state.qrState is KugouQrState.Expired || error != null
-                if (showRefresh) {
-                    Button(onClick = onRefresh, modifier = Modifier.focusRequester(focusRequester)) {
-                        Text("刷新二维码", color = Color.White)
-                    }
-                }
-                Button(
-                    onClick = onDismiss,
-                    modifier = if (showRefresh) Modifier else Modifier.focusRequester(focusRequester),
-                ) { Text("取消", color = Color.White) }
+            GlassButton(onClick = onDismiss, modifier = Modifier.focusRequester(focusRequester)) {
+                Text("取消", color = glass.ink)
             }
         }
     }
@@ -216,17 +164,17 @@ private fun AccountContent(
         modifier = Modifier.padding(38.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(state.account.nickname, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text(state.account.nickname, color = glass.ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Text(
             if (state.account.membership == "none") "酷狗账号" else "酷狗 ${state.account.membership.uppercase()} 会员",
-            color = Color.White.copy(alpha = 0.58f),
+            color = glass.secondary,
             fontSize = 15.sp,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onLogout, modifier = Modifier.focusRequester(focusRequester)) {
-                Text("退出登录", color = Color.White)
+            GlassButton(onClick = onLogout, modifier = Modifier.focusRequester(focusRequester)) {
+                Text("退出登录", color = glass.ink)
             }
-            Button(onClick = onDismiss) { Text("完成", color = Color.White) }
+            GlassButton(onClick = onDismiss) { Text("完成", color = glass.ink) }
         }
     }
 }
@@ -242,32 +190,18 @@ private fun LoadingLoginContent(
         modifier = Modifier.padding(38.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("正在生成登录二维码…", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        error?.let { Text(it, color = Color(0xFFFF9D7A), fontSize = 14.sp) }
+        Text(if (error == null) "正在生成登录二维码…" else "扫码登录", color = glass.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        error?.let { Text(it, color = glass.accent, fontSize = 14.sp) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (error != null) {
-                Button(onClick = onRetry, modifier = Modifier.focusRequester(focusRequester)) {
-                    Text("重试", color = Color.White)
+                GlassButton(onClick = onRetry, modifier = Modifier.focusRequester(focusRequester)) {
+                    Text("重试", color = glass.ink)
                 }
             }
-            Button(
+            GlassButton(
                 onClick = onDismiss,
                 modifier = if (error != null) Modifier else Modifier.focusRequester(focusRequester),
-            ) { Text("取消", color = Color.White) }
+            ) { Text("取消", color = glass.ink) }
         }
     }
-}
-
-private fun qrBitmap(content: String, size: Int): Bitmap {
-    val matrix = QRCodeWriter().encode(
-        content,
-        BarcodeFormat.QR_CODE,
-        size,
-        size,
-        mapOf(EncodeHintType.MARGIN to 2),
-    )
-    val pixels = IntArray(size * size) { index ->
-        if (matrix[index % size, index / size]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
-    }
-    return createBitmap(size, size).apply { setPixels(pixels, 0, size, 0, 0, size, size) }
 }

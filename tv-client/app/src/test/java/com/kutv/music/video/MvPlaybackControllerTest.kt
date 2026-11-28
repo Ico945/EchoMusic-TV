@@ -1,7 +1,5 @@
 package com.kutv.music.video
 
-import com.kutv.music.bridge.BridgeRouter
-import com.kutv.music.bridge.handlers.VideoBridgeHandler
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -365,13 +363,11 @@ class MvPlaybackControllerTest {
             player = player,
             ownership = ownership,
         )
-        val gate = MvRouteGate(controller::close)
 
         repeat(6) { index ->
-            gate.observe("https://appassets.androidplatform.net/assets/tv-ui/tv.html#/mv/mv%3A$index")
             controller.requestOpen(operationScope, "mv:$index", "hd")
             if (index == 0) assertTrue(firstStarted.await(1, TimeUnit.SECONDS))
-            gate.observe(null)
+            controller.close()
         }
         Thread.sleep(150L)
 
@@ -670,79 +666,6 @@ class MvPlaybackControllerTest {
         assertEquals(1, player.listenerDetachCalls)
         assertFalse(player.hasPlaybackErrorListener)
     }
-
-    @Test
-    fun `video bridge json contains commands and sanitized snapshots but no url hash or token`() = runBlocking {
-        val player = FakeMvPlayer().apply {
-            durationMs = 180_000L
-            currentPositionMs = 12_000L
-        }
-        val controller = MvPlaybackController(
-            resolver = MvStreamResolver { _, quality -> Result.success(ResolvedMvStream(secretUrl, "video/mp4", quality)) },
-            player = player,
-            ownership = PlaybackOwnership(),
-        )
-        val gate = MvRouteGate(controller::close).apply {
-            observe("https://appassets.androidplatform.net/assets/tv-ui/tv.html#/mv/mv%3A42")
-        }
-        val router = BridgeRouter(VideoBridgeHandler({ controller }, gate, CoroutineScope(coroutineContext)).handlers())
-
-        val open = request(
-            router,
-            "video.open",
-            JSONObject().put("mvId", "mv:42").put("quality", "hd"),
-        )
-        repeat(4) { yield() }
-        val snapshot = request(router, "video.snapshot", JSONObject())
-        val toggle = request(router, "video.toggle", JSONObject())
-        val seek = request(router, "video.seekBy", JSONObject().put("deltaMs", 10_000))
-        val combined = listOf(open, snapshot, toggle, seek).joinToString()
-
-        assertTrue(open.getJSONObject("payload").getBoolean("accepted"))
-        assertEquals(180_000L, snapshot.getJSONObject("payload").getLong("durationMs"))
-        assertFalse(combined.contains("http", ignoreCase = true))
-        assertFalse(combined.contains("SECRET", ignoreCase = true))
-        assertFalse(combined.contains("token", ignoreCase = true))
-        assertFalse(combined.contains("hash", ignoreCase = true))
-    }
-
-    @Test
-    fun `video bridge rejects open outside the verified MV route and keeps exactly six commands`() = runBlocking {
-        val player = FakeMvPlayer()
-        val controller = MvPlaybackController(
-            resolver = MvStreamResolver { _, quality -> Result.success(ResolvedMvStream(secretUrl, "video/mp4", quality)) },
-            player = player,
-            ownership = PlaybackOwnership(),
-        )
-        val gate = MvRouteGate(controller::close)
-        val router = BridgeRouter(VideoBridgeHandler({ controller }, gate, CoroutineScope(coroutineContext)).handlers())
-
-        val response = request(
-            router,
-            "video.open",
-            JSONObject().put("mvId", "mv:42").put("quality", "hd").put("route", "mv-detail"),
-        )
-
-        assertFalse(response.getBoolean("ok"))
-        assertFalse(controller.isOpen)
-        assertEquals(0, player.setMediaItemCalls)
-        assertEquals(
-            setOf("video.open", "video.toggle", "video.seekBy", "video.setQuality", "video.close", "video.snapshot"),
-            VideoBridgeHandler.METHODS,
-        )
-    }
-
-    private suspend fun request(router: BridgeRouter, method: String, payload: JSONObject): JSONObject = JSONObject(
-        router.handle(
-            JSONObject()
-                .put("version", 1)
-                .put("type", "request")
-                .put("id", "task-6")
-                .put("method", method)
-                .put("payload", payload)
-                .toString(),
-        ),
-    )
 
     private class FakeMvPlayer(private val events: MutableList<String> = mutableListOf()) : MvPlayer {
         var throwOnAction: String? = null

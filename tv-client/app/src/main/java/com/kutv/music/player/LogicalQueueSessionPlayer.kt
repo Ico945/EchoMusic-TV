@@ -1,6 +1,7 @@
 package com.kutv.music.player
 
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.ForwardingSimpleBasePlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -13,6 +14,14 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
+// ExoPlayer may report loading for one event batch after clearing a buffering
+// playlist. MediaSession's immutable State rejects that flag for IDLE/ENDED.
+@UnstableApi
+private class SessionStateSource(player: Player) : ForwardingPlayer(player) {
+    override fun isLoading(): Boolean =
+        (playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_READY) && super.isLoading()
+}
+
 /**
  * ExoPlayer buffers only resolved neighbours. System controllers must see the
  * complete domain queue, never mistake that buffer for the playlist or loop it.
@@ -24,7 +33,7 @@ class LogicalQueueSessionPlayer(
     private val coordinator: PlaybackQueueCoordinator,
     private val scope: CoroutineScope,
     private val allowsPlayback: () -> Boolean = { true },
-) : ForwardingSimpleBasePlayer(raw) {
+) : ForwardingSimpleBasePlayer(SessionStateSource(raw)) {
     private var logicalRepeatMode = raw.repeatMode
     private var releasedState: State? = null
     private val snapshotJob = scope.launch { coordinator.snapshot.collect { invalidateState() } }

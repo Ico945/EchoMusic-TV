@@ -32,8 +32,40 @@ class KugouLibraryApi(
     private val credentialsProvider: () -> KugouCredentials?,
     private val deviceProvider: () -> KugouDeviceIdentity,
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
+    private val sessionManager: com.kutv.music.direct.KugouSessionManager? = null,
     private val randomKey: () -> String = { KugouCryptoExtensions.randomString(16) },
 ) {
+    private suspend fun privateRequest(owner: String? = null, build: (KugouCredentials) -> KugouRequest): JSONObject {
+        suspend fun send(auth: KugouCredentials): JSONObject {
+            val request = build(auth)
+            // Bind query and body to one snapshot, including when a login changes in flight.
+            val bound = request.copy(query = request.query + mapOf("userid" to auth.userId, "token" to auth.token))
+            val response = try {
+                executor.execute(bound).body
+            } catch (failure: KugouNetworkException) {
+                if (failure.businessCode != null) throw LibraryReadException(LibraryReadException.Stage.UPSTREAM_STATUS)
+                throw failure
+            }
+            if (credentialsProvider()?.userId != auth.userId) throw kotlinx.coroutines.CancellationException("Account changed")
+            return response
+        }
+        val initial = requireCredentials()
+        if (owner != null && initial.userId != owner) throw kotlinx.coroutines.CancellationException("Account changed")
+        return try {
+            send(initial)
+        } catch (failure: KugouNetworkException) {
+            val sessions = sessionManager
+            if (failure.kind != KugouNetworkErrorKind.SESSION_EXPIRED || sessions == null) throw failure
+            val refreshed = sessions.recover(initial)
+            try {
+                send(refreshed)
+            } catch (retry: KugouNetworkException) {
+                if (retry.kind == KugouNetworkErrorKind.SESSION_EXPIRED) sessions.expireIfCurrent(refreshed)
+                throw retry
+            }
+        }
+    }
+
     fun currentUserId(): String = requireCredentials().userId
 
     suspend fun history(): JSONObject {
@@ -54,9 +86,7 @@ class KugouLibraryApi(
     }
 
     suspend fun userPlaylists(userId: Long?, page: Int, pageSize: Int): JSONObject {
-        val credentials = requireCredentials()
-        val targetUserId = userId ?: uid(credentials)
-        return executor.execute(
+        return privateRequest { credentials ->
             KugouRequest(
                 method = "POST",
                 baseUrl = GATEWAY,
@@ -64,15 +94,15 @@ class KugouLibraryApi(
                 query = mapOf("plat" to 1),
                 headers = mapOf("x-router" to "cloudlist.service.kugou.com"),
                 body = JSONObject()
-                    .put("userid", targetUserId)
+                    .put("userid", userId ?: uid(credentials))
                     .put("token", credentials.token)
                     .put("total_ver", 979)
                     .put("type", 2)
                     .put("page", page)
                     .put("pagesize", pageSize),
                 includeCredentials = true,
-            ),
-        ).body.also { raw ->
+            )
+        }.also { raw ->
             if (raw.has("status") && raw.optInt("status", 0) != 1) {
                 throw LibraryReadException(LibraryReadException.Stage.UPSTREAM_STATUS)
             }
@@ -86,8 +116,7 @@ class KugouLibraryApi(
     }
 
     suspend fun playlistTracks(listId: String, page: Int, pageSize: Int): JSONObject {
-        val credentials = requireCredentials()
-        return executor.execute(
+        return privateRequest { credentials ->
             KugouRequest(
                 method = "POST",
                 baseUrl = GATEWAY,
@@ -105,8 +134,8 @@ class KugouLibraryApi(
                     .put("token", credentials.token)
                     .put("page", page),
                 includeCredentials = true,
-            ),
-        ).body.also(::requireSuccessfulStatus)
+            )
+        }.also(::requireSuccessfulStatus)
     }
 
     suspend fun cloudList(page: Int, pageSize: Int): JSONObject {
@@ -123,8 +152,7 @@ class KugouLibraryApi(
 
     /** Echo favoritesActions + playlist_track_all.js read by gid, never by listid. */
     suspend fun playlistCollectionTracks(collectionId: String, page: Int, pageSize: Int): JSONObject {
-        requireCredentials()
-        return executor.execute(
+        return privateRequest { credentials ->
             KugouRequest(
                 method = "GET", baseUrl = GATEWAY, path = "/pubsongs/v2/get_other_list_file_nofilt",
                 query = mapOf(
@@ -134,8 +162,8 @@ class KugouLibraryApi(
                     "global_collection_id" to collectionId,
                 ),
                 includeCredentials = true,
-            ),
-        ).body.also(::requireSuccessfulStatus)
+            )
+        }.also(::requireSuccessfulStatus)
     }
 
     suspend fun cloudDelete(kvId: String, albumAudioId: String): JSONObject {
@@ -271,10 +299,10 @@ class KugouLibraryApi(
         hash: String,
         albumId: String?,
         mixsongId: String,
+        owner: String? = null,
     ): JSONObject {
-        val credentials = requireCredentials()
         val clientTime = clockSeconds()
-        return executor.execute(
+        return privateRequest(owner) { credentials ->
             KugouRequest(
                 method = "POST",
                 baseUrl = GATEWAY,
@@ -304,15 +332,14 @@ class KugouLibraryApi(
                         ),
                     ),
                 includeCredentials = true,
-            ),
-        ).body.also(::requireMutationSuccess)
+            )
+        }.also(::requireMutationSuccess)
     }
 
-    suspend fun playlistTracksDel(listId: String, fileId: String): JSONObject {
-        val credentials = requireCredentials()
+    suspend fun playlistTracksDel(listId: String, fileId: String, owner: String? = null): JSONObject {
         val numericFileId = fileId.toLongOrNull()?.takeIf { it > 0 }
             ?: throw IllegalArgumentException("有效的歌单文件编号不能为空")
-        return executor.execute(
+        return privateRequest(owner) { credentials ->
             KugouRequest(
                 method = "POST",
                 baseUrl = GATEWAY,
@@ -326,8 +353,8 @@ class KugouLibraryApi(
                     .put("token", credentials.token)
                     .put("list_ver", 0),
                 includeCredentials = true,
-            ),
-        ).body.also(::requireMutationSuccess)
+            )
+        }.also(::requireMutationSuccess)
     }
 
     // Echo accepts song writes only when status === 1. HTTP 200 alone is not an acknowledgement.

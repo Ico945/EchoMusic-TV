@@ -4,6 +4,8 @@ import java.net.URLEncoder
 import org.json.JSONObject
 
 interface KugouAuthGateway {
+    suspend fun refresh(credentials: KugouCredentials): KugouCredentials =
+        throw KugouNetworkException(KugouNetworkErrorKind.SESSION_EXPIRED)
     suspend fun createQr(): KugouQrSession
     suspend fun pollQr(key: String): KugouQrState
     suspend fun getAccount(credentials: KugouCredentials): KugouAccount
@@ -11,8 +13,42 @@ interface KugouAuthGateway {
 
 class KugouDirectAuth(
     private val executor: KugouRequestExecutor,
+    private val deviceProvider: (() -> KugouDeviceIdentity)? = null,
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
 ) : KugouAuthGateway {
+    override suspend fun refresh(credentials: KugouCredentials): KugouCredentials {
+        val device = checkNotNull(deviceProvider).invoke()
+        val now = System.currentTimeMillis()
+        val envelope = KugouCryptoExtensions.cryptoAesEncrypt(JSONObject())
+        val dev = device.guid.take(10).uppercase()
+        val protectedToken = JSONObject().put("clienttime", now / 1000).put("token", credentials.token)
+        val body = JSONObject()
+            .put("dfid", device.dfid ?: "-")
+            .put("p3", KugouCryptoExtensions.encryptWithKey(protectedToken.toString(), "c24f74ca2820225badc01946dba4fdf7"))
+            .put("plat", 1)
+            .put("t1", KugouCryptoExtensions.encryptWithKey("${credentials.t1.orEmpty()}|$now", "5e4ef500e9597fe004bd09a46d8add98"))
+            .put("t2", KugouCryptoExtensions.encryptWithKey("${device.guid}|0f607264fc6318a92b9e13c65db7cd3c|${device.mac}|$dev|$now", "fd14b35e3f81af3817a20ae7adae7020"))
+            .put("t3", "MCwwLDAsMCwwLDAsMCwwLDA=")
+            .put("pk", KugouCrypto.rsaRawEncrypt(JSONObject().put("clienttime_ms", now)
+                .put("key", envelope.key).toString(), KugouCrypto.LITE_PUBLIC_RSA_KEY))
+            .put("params", envelope.str).put("userid", credentials.userId).put("clienttime_ms", now).put("dev", dev)
+        val raw = executor.execute(KugouRequest("POST", "https://loginserviceretry.kugou.com", "/v5/login_by_token",
+            query = mapOf("userid" to credentials.userId, "token" to credentials.token), body = body)).body
+        if (raw.optInt("status") != 1) throw KugouNetworkException(KugouNetworkErrorKind.SESSION_EXPIRED)
+        val data = raw.optJSONObject("data") ?: throw KugouNetworkException(KugouNetworkErrorKind.DATA)
+        val decoded = kugouJsonText(data.opt("secu_params"))?.let {
+            KugouCryptoExtensions.cryptoAesDecrypt(it, envelope.key)
+        }
+        val fields = decoded as? JSONObject
+        val owner = fields?.opt("userid") ?: data.opt("userid")
+        if (owner != null && owner.toString() != credentials.userId) throw KugouNetworkException(KugouNetworkErrorKind.DATA)
+        val token = kugouJsonText(fields?.opt("token")) ?: kugouJsonText(decoded) ?: kugouJsonText(data.opt("token"))
+            ?: throw KugouNetworkException(KugouNetworkErrorKind.DATA)
+        return credentials.copy(token = token, t1 = kugouJsonText(data.opt("t1")) ?: credentials.t1,
+            vipToken = kugouJsonText(fields?.opt("vip_token")) ?: kugouJsonText(data.opt("vip_token")) ?: credentials.vipToken,
+            vipType = data.optInt("vip_type", credentials.vipType))
+    }
+
     override suspend fun createQr(): KugouQrSession {
         val qrText = "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=${KugouSigner.APP_ID}&"
         val response = executor.execute(
@@ -51,6 +87,7 @@ class KugouDirectAuth(
                     "appid" to KugouSigner.APP_ID,
                     "srcappid" to KugouSigner.SOURCE_APP_ID,
                     "qrcode" to key,
+                    "dev" to deviceProvider?.invoke()?.guid?.take(10)?.uppercase(),
                 ),
                 signMode = KugouSignMode.WEB,
             ),

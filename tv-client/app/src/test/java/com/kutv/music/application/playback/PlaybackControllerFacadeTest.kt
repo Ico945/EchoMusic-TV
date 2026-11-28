@@ -19,6 +19,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackControllerFacadeTest {
+    @Test fun `selecting playing id or paused hash alias preserves timeline and queue`() = runBlocking {
+        val port = FakePlayerPort()
+        val queue = FakeQueueCommands()
+        val facade = PlaybackControllerFacade(port, queue, FakeLyricsRepository(), this, queueHash = { "AbCd" })
+        val song = track("current").copy(source = PlaybackSource.Kugou("current", ""))
+        val alias = track("other-id").copy(source = PlaybackSource.Kugou("other-id", "abcd"))
+        var openings = 0
+        try {
+            port.emitSnapshot(PlayerPortSnapshot(currentTrack = song, playWhenReady = true, positionMs = 47000))
+            assertTrue(facade.playSelection(song, listOf(song)) { openings++ })
+            assertEquals(0, port.playCalls)
+            port.emitSnapshot(port.snapshot.copy(playWhenReady = false))
+            assertTrue(facade.playSelection(alias, listOf(alias)) { openings++ })
+            assertEquals(1, port.playCalls)
+            assertEquals(47000L, port.snapshot.positionMs)
+            assertTrue(port.seekPositions.isEmpty())
+            assertTrue(queue.playQueueRequests.isEmpty())
+            port.emitSnapshot(port.snapshot.copy(queue = listOf(song, alias), playWhenReady = true))
+            assertTrue(facade.selectQueueItem(alias.id))
+            assertTrue(port.seekPositions.isEmpty())
+            assertTrue(queue.selectRequests.isEmpty())
+            val next = track("different").copy(source = PlaybackSource.Kugou("different", "ef01"))
+            assertTrue(facade.playSelection(next, listOf(song, next)) { openings++ })
+            assertEquals(1, queue.playQueueRequests.single().startIndex)
+            assertEquals(2, openings)
+        } finally { facade.close() }
+    }
+
     @Test fun `superseded play is acknowledged without reporting or clearing current errors`() = runBlocking {
         val player = FakePlayerPort()
         val commands = FakeQueueCommands().apply { failure = com.kutv.music.player.PlaybackCommandSupersededException() }

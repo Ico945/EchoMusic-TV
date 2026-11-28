@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -165,14 +166,15 @@ class KugouLibraryDomain(
     suspend fun shareProjection(target: ShareTarget): Result<ShareProjection> = sharePresentation.create(target)
 
     private suspend fun favoriteSong(trackId: String, favorite: Boolean) {
+        val owner = api.currentUserId()
         val listId = resolveLikedPlaylist()?.listId ?: throw LikedPlaylistNotFoundException()
         val track = trackLookup(trackId) ?: throw IllegalArgumentException("未找到歌曲")
         val source = track.source as? PlaybackSource.Kugou
             ?: throw IllegalArgumentException("仅支持酷狗歌曲收藏")
         if (favorite) {
-            api.playlistTracksAdd(listId, track.title, source.hash, source.albumId, track.id)
+            api.playlistTracksAdd(listId, track.title, source.hash, source.albumId, source.trackId, owner)
         } else {
-            api.playlistTracksDel(listId, resolveLikedFileId(listId, source))
+            api.playlistTracksDel(listId, resolveLikedFileId(listId, source), owner)
         }
     }
 
@@ -333,14 +335,13 @@ class KugouLibraryDomain(
             ): Boolean = size > capacity
         }
 
+        private val lock = kotlinx.coroutines.sync.Mutex()
+
         suspend fun deduplicate(
             requestId: String,
             compute: suspend () -> Result<MutationTarget>,
-        ): Result<MutationTarget> {
-            cache[requestId]?.let { return it }
-            val result = compute()
-            cache[requestId] = result
-            return result
+        ): Result<MutationTarget> = lock.withLock {
+            cache[requestId] ?: compute().also { cache[requestId] = it }
         }
     }
 

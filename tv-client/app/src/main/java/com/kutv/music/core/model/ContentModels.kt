@@ -66,7 +66,12 @@ data class RankingSummary(
     val id: String,
     val title: String,
     val artworkUrl: String = "",
+    val previews: List<String> = emptyList(),
 )
+
+data class PlaylistCategory(val id: Int, val name: String)
+
+data class RadioStation(val id: String, val type: Int, val title: String, val artwork: String)
 
 enum class ExploreSection(val wireName: String) {
     NEW_SONGS("newSongs"), NEW_ALBUMS("newAlbums"), NEW_PLAYLISTS("newPlaylists"), RANKINGS("rankings"), ARTISTS("artists"),

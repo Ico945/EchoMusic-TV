@@ -1,5 +1,7 @@
 package com.kutv.music.application.playback
 
+import com.kutv.music.core.model.Track
+import com.kutv.music.core.model.PlaybackSource
 import androidx.media3.common.Player
 import com.kutv.music.player.PlaybackCommandSupersededException
 import kotlinx.coroutines.CancellationException
@@ -26,6 +28,7 @@ class PlaybackControllerFacade(
     private val positionIntervalMs: Long = 500L,
     private val audioEffects: () -> AudioEffectController? = AudioEffectRuntime::current,
     private val errorStore: PlaybackErrorStore = PlaybackErrorStore(MonotonicErrorIdentity()),
+    private val queueHash: (String) -> String? = { null },
 ) : AutoCloseable {
     private val initialPlayerSnapshot = player.snapshot
     private val initialErrorState = errorStore.state.value
@@ -91,14 +94,44 @@ class PlaybackControllerFacade(
         return runCommand { queueCommands.playQueue(trackIds, startIndex) }
     }
 
+    /** Keep the live timeline intact when a second catalog entry identifies the playing recording. */
+    private val selectionMutex = Mutex()
+
+    suspend fun playSelection(track: Track, tracks: List<Track>, openCurrent: () -> Unit): Boolean =
+        activate(track, openCurrent) {
+            val ids = tracks.map(Track::id).distinct()
+            val index = ids.indexOf(track.id)
+            if (index >= 0) playQueue(ids, index) else playQueue(listOf(track.id), 0)
+        }
+
+    private fun recordingHash(track: Track): String? {
+        val source = track.source as? PlaybackSource.Kugou ?: return null
+        return source.hash.takeIf(String::isNotBlank) ?: queueHash(track.id)?.takeIf(String::isNotBlank)
+    }
+
+    private suspend fun activate(track: Track, openCurrent: () -> Unit, change: suspend () -> Boolean): Boolean =
+        selectionMutex.withLock {
+            val now = player.snapshot
+            val current = now.currentTrack ?: return@withLock change()
+            if (current.id != track.id) {
+                val hash = recordingHash(track)
+                if (hash == null || !hash.equals(recordingHash(current), true)) return@withLock change()
+            }
+            val resumed = (pendingPlayWhenReady ?: now.playWhenReady) || setPlaying(true)
+            if (resumed) openCurrent()
+            resumed
+        }
+
     suspend fun playNext(trackId: String): Boolean {
         if (trackId.isBlank()) return invalidCommand()
         return runCommand { queueCommands.playNext(trackId) }
     }
 
-    suspend fun toggle(): Boolean = commandMutex.withLock {
+    suspend fun toggle(): Boolean = setPlaying(null)
+
+    suspend fun setPlaying(playing: Boolean?): Boolean = commandMutex.withLock {
         val previousPending = pendingPlayWhenReady
-        val target = !(previousPending ?: player.snapshot.playWhenReady)
+        val target = playing ?: !(previousPending ?: player.snapshot.playWhenReady)
         pendingPlayWhenReady = target
         runCommand {
             try {
@@ -169,8 +202,8 @@ class PlaybackControllerFacade(
     }
 
     suspend fun selectQueueItem(trackId: String): Boolean {
-        if (trackId.isBlank() || state.value.queue.none { it.id == trackId }) return invalidCommand()
-        return runCommand { queueCommands.select(trackId) }
+        val item = player.snapshot.queue.find { it.id == trackId } ?: return invalidCommand()
+        return activate(item, {}) { runCommand { queueCommands.select(trackId) } }
     }
 
     suspend fun editQueue(action: String, trackId: String?): Boolean = commandMutex.withLock {

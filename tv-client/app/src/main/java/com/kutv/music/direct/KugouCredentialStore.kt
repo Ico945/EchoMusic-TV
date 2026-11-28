@@ -89,6 +89,7 @@ class EncryptedKugouCredentialStore(context: Context) : KugouCredentialStore {
             put("token", envelope.credentials.token)
             put("vip_token", envelope.credentials.vipToken ?: JSONObject.NULL)
             put("vip_type", envelope.credentials.vipType)
+            put("t1", envelope.credentials.t1)
         })
         put("account", envelope.account?.let { account ->
             JSONObject().apply {

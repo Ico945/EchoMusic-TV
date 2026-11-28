@@ -4,11 +4,15 @@ import com.kutv.music.core.model.TimedLyricLine
 
 enum class TopDestination(val label: String) {
     HOME("推荐"),
-    NEW("新内容"),
-    RADIO("广播"),
-    LIBRARY("资料库"),
+    DISCOVER("发现"),
+    LIBRARY("我的"),
     NOW_PLAYING("正在播放"),
     SEARCH("搜索"),
+    SETTINGS("设置");
+
+    companion object {
+        val tabs = listOf(HOME, DISCOVER, LIBRARY)
+    }
 }
 
 enum class PlayerViewMode(val label: String) {
