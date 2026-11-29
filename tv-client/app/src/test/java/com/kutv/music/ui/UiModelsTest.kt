@@ -1,10 +1,27 @@
 package com.kutv.music.ui
 
-import com.kutv.music.core.model.TimedLyricLine
+import com.kutv.music.core.model.*
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class UiModelsTest {
+
+    @Test
+    fun onlyTheVisibleHeroPlaylistIsExcludedFromTheHomeShelf() {
+        val first = ContentCard("playlist:10", "精选", ContentKind.PLAYLIST)
+        val second = first.copy(id = "playlist:11")
+        val cards = listOf(first, second, first.copy(id = "10"))
+        val gallery = ExploreContent(emptyList(), emptyList(), cards, emptyList(), emptyList())
+        val song = Track("1", "每日歌曲", emptyList(), "", "", 1000, emptyList(), PlaybackSource.Local(""))
+        val home = HomeContent(song, emptyList(), listOf(Shelf("daily", "每日推荐", listOf(song), Capability.AVAILABLE)))
+        val feed = BrowseFeeds(home, gallery)
+        assertEquals(first, feed.heroPlaylist)
+        assertEquals(listOf(second), feed.shelfPlaylists)
+        assertEquals(cards, feed.gallery!!.newPlaylists)
+        val withoutHero = feed.copy(home = null)
+        assertEquals(null, withoutHero.heroPlaylist)
+        assertEquals(listOf(first, second), withoutHero.shelfPlaylists)
+    }
 
     @Test
     fun topDestinationsMatchProductNavigationOrder() {

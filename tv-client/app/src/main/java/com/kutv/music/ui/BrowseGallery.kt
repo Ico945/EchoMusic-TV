@@ -30,20 +30,11 @@ import com.kutv.music.data.TvContentRepository
 import com.kutv.music.ui.components.MusicArtworkCard
 import com.kutv.music.ui.theme.*
 
-internal data class BrowseFeeds(
-    val home: HomeContent? = null,
-    val gallery: ExploreContent? = null,
-    val stations: List<RadioStation> = emptyList(),
-    val homeReady: Boolean = false,
-    val galleryReady: Boolean = false,
-    val radioReady: Boolean = false,
-)
-
-private enum class Detail { CHART, PLAYLIST, ARTIST, ALBUM }
+private enum class Detail { DAILY, CHART, PLAYLIST, ARTIST, ALBUM }
 
 @Composable
 internal fun BrowseDestination(page: TopDestination, feeds: BrowseFeeds, repo: TvContentRepository,
-    play: (Track, List<Track>) -> Unit, tune: (RadioStation) -> Unit, retry: () -> Unit,
+    play: (Track, List<Track>) -> Unit, playAll: (List<Track>) -> Unit, tune: (RadioStation) -> Unit, retry: () -> Unit,
     current: Track?) {
     var detail by rememberSaveable { mutableStateOf<Detail?>(null) }
     var id by rememberSaveable { mutableStateOf("") }
@@ -66,10 +57,11 @@ internal fun BrowseDestination(page: TopDestination, feeds: BrowseFeeds, repo: T
         detail = null
     }
     when (detail) {
+        Detail.DAILY -> SongList(title, feeds.dailyTracks, onPlayAll = { playAll(feeds.dailyTracks) }, play = play)
         Detail.CHART, Detail.ARTIST -> key(id) {
             PagedContent(load = { cursor -> if (detail == Detail.CHART) repo.ranking(id, cursor)
                 else repo.artistTracks(id.removePrefix("artist:"), cursor) }, id = Track::id) { tracks, footer ->
-                SongList(title, tracks, footer, play)
+                SongList(title, tracks, footer, play = play)
             }
         }
         Detail.PLAYLIST, Detail.ALBUM -> CollectionDetail(repo, if (detail == Detail.ALBUM) ContentKind.ALBUM
@@ -92,7 +84,9 @@ internal fun BrowseDestination(page: TopDestination, feeds: BrowseFeeds, repo: T
                     else -> Detail.PLAYLIST
                 }, card.detailId ?: card.id, card.title, tag)
             }
-            if (page == TopDestination.HOME) HomeGallery(feeds, play, tune, select, anchor, retry, current)
+            if (page == TopDestination.HOME) HomeGallery(feeds, play, tune, select, anchor, retry, current) {
+                open(Detail.DAILY, "daily", "每日精选", "daily-hero")
+            }
             else DiscoveryGallery(feeds, repo, { chart, tag -> open(Detail.CHART, chart.id, chart.title, tag) },
                 select, tune, anchor, retry)
         }
@@ -130,14 +124,11 @@ private fun galleryScroll(firstRow: LazyListState? = null): LazyListState {
 @Composable
 private fun HomeGallery(feeds: BrowseFeeds, play: (Track, List<Track>) -> Unit, tune: (RadioStation) -> Unit,
     open: (ContentCard, String) -> Unit, anchor: (String) -> Modifier, retry: () -> Unit,
-    current: Track?) {
+    current: Track?, openDaily: () -> Unit) {
     val home = feeds.home
-    val daily = remember(home) {
-        val shelf = home?.shelves?.firstOrNull { it.id == "daily" } ?: home?.shelves?.firstOrNull { it.tracks.isNotEmpty() }
-        shelf?.tracks.orEmpty().ifEmpty { listOfNotNull(home?.hero) }
-    }
+    val daily = feeds.dailyTracks
     val newSongs = home?.shelves?.find { it.id == "new" }?.tracks.orEmpty()
-    val lists = feeds.gallery?.newPlaylists.orEmpty()
+    val lists = feeds.shelfPlaylists
     val albums = feeds.gallery?.newAlbums.orEmpty()
     val stations = feeds.stations
     LazyColumn(Modifier.fillMaxSize().fadingListEdges().testTag("home-feed"), state = galleryScroll(), contentPadding = browsePadding(),
@@ -149,14 +140,14 @@ private fun HomeGallery(feeds: BrowseFeeds, play: (Track, List<Track>) -> Unit, 
             }
             val first = daily.first()
             Row(horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-                GlassAction({ play(first, daily) }, Modifier.weight(1.55f).height(137.dp)
-                    .contentEdges(first = true).testTag("daily-hero"), size = FocusSize.CARD) {
+                GlassAction(openDaily, Modifier.weight(1.55f).height(137.dp)
+                    .contentEdges(first = true).then(anchor("daily-hero")), size = FocusSize.CARD) {
                     Row(Modifier.fillMaxSize().padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
                         AsyncArtwork(first.artworkUri, Modifier.size(115.dp).clip(RoundedCornerShape(15.dp)))
                         Column(Modifier.padding(horizontal = 15.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("为你推荐", color = glass.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Text("每日精选", color = glass.ink, fontSize = 29.sp, fontWeight = FontWeight.Bold)
-                            Caption("从「" + first.displayTitle() + "」开始，听今天的 " + daily.size + " 首精选。", 2)
+                            Caption("收录《${first.displayTitle()}》等 ${daily.size} 首今日推荐", 2)
                         }
                     }
                 }
@@ -167,7 +158,7 @@ private fun HomeGallery(feeds: BrowseFeeds, play: (Track, List<Track>) -> Unit, 
                         Modifier.contentEdges(first = true, entry = false)) {
                         play(quick, if (recent != null) listOf(recent) else newSongs)
                     }
-                    val list = lists.firstOrNull()
+                    val list = feeds.heroPlaylist
                     if (list != null) QuickCard("歌单精选", list.title, list.artworkUrl, anchor("quick-list")) {
                         open(list, "quick-list")
                     } else stations.firstOrNull()?.let { station ->
@@ -181,16 +172,17 @@ private fun HomeGallery(feeds: BrowseFeeds, play: (Track, List<Track>) -> Unit, 
         }
         if (newSongs.isNotEmpty()) item("songs") {
             ShelfTitle("新声首发")
-            ShelfRow { items(newSongs, key = Track::id) { song ->
-                MusicArtworkCard(song, { play(song, newSongs) }, Modifier.testTag("release-" + song.id))
+            ShelfRow { itemsIndexed(newSongs, key = { _, song -> song.id }) { index, song ->
+                MusicArtworkCard(song, { play(song, newSongs) }, Modifier.testTag("release-" + song.id)
+                    .contentEdges(first = daily.isEmpty() && lists.isEmpty(), entry = daily.isEmpty() && lists.isEmpty() && index == 0))
             } }
         } else if (albums.isNotEmpty()) item("albums") {
             CardShelf("新声首发", albums, "home-album", daily.isEmpty() && lists.isEmpty(), anchor, open)
         }
         if (stations.isNotEmpty()) item("stations") {
-            RadioShelf(stations, tune, daily.isEmpty() && lists.isEmpty() && albums.isEmpty())
+            RadioShelf(stations, tune, daily.isEmpty() && lists.isEmpty() && albums.isEmpty() && newSongs.isEmpty())
         }
-        if (daily.isEmpty() && lists.isEmpty() && albums.isEmpty() && stations.isEmpty()) item {
+        if (daily.isEmpty() && lists.isEmpty() && albums.isEmpty() && stations.isEmpty() && newSongs.isEmpty()) item {
             FeedStatus(feeds.homeReady && feeds.galleryReady && feeds.radioReady, retry)
         }
     }

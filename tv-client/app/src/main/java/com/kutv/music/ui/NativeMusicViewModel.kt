@@ -25,6 +25,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal data class BrowseFeeds(
+    val home: HomeContent? = null,
+    val gallery: ExploreContent? = null,
+    val stations: List<RadioStation> = emptyList(),
+    val homeReady: Boolean = false,
+    val galleryReady: Boolean = false,
+    val radioReady: Boolean = false,
+) {
+    val dailyTracks = home?.shelves?.find { it.id == "daily" }?.tracks.orEmpty().distinctBy(Track::id)
+
+    private val playlists = gallery?.newPlaylists.orEmpty().distinctBy { (it.detailId ?: it.id).removePrefix("playlist:") }
+    val heroPlaylist = playlists.firstOrNull()?.takeIf { dailyTracks.isNotEmpty() }
+    val shelfPlaylists = if (heroPlaylist == null) playlists else playlists.drop(1)
+}
+
 enum class DataConnection { STARTING, READY, FAILED }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -119,6 +134,12 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
     fun play(track: Track, tracks: List<Track>) {
         radioJob?.cancel()
         command { playSelection(track, tracks) { openPlayer.trySend(Unit) } }
+    }
+
+    fun playAll(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        radioJob?.cancel()
+        command { playQueue(tracks.map(Track::id), 0) }
     }
 
     private val feed = MutableStateFlow(BrowseFeeds())

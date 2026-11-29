@@ -85,7 +85,7 @@ internal fun CollectionDetail(repo: TvContentRepository, kind: ContentKind, id: 
     // Cards use typed route ids; repository endpoints take the underlying KuGou id.
     val rawId = id.removePrefix(if (kind == ContentKind.ALBUM) "album:" else "playlist:")
     PagedContent(load = { cursor -> if (kind == ContentKind.ALBUM) repo.albumTracks(rawId, cursor)
-        else repo.playlistTracks(rawId, cursor) }, id = Track::id) { tracks, footer -> SongList(title, tracks, footer, play) }
+        else repo.playlistTracks(rawId, cursor) }, id = Track::id) { tracks, footer -> SongList(title, tracks, footer, play = play) }
 }
 
 private val sections = listOf(LibrarySection.FAVORITE_SONGS to "红心收藏", LibrarySection.HISTORY to "最近播放",
@@ -135,7 +135,7 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
                         .filter { liked?.contains(it.favoriteKey()) != false }
                         .distinctBy { it.favoriteKey() }
                 }
-                SongList(title, tracks, footer, model::play)
+                SongList(title, tracks, footer, play = model::play)
             } else Column {
                 Box(Modifier.padding(horizontal = 16.dp)) { DetailTitle(title) }
                 CollectionGrid(cards, { card -> collection = card.detailId ?: card.id; collectionTitle = card.title; focus?.pendingEntry = true }, footer)

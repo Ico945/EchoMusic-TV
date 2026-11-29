@@ -154,7 +154,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                 DataConnection.READY -> key(account?.account?.userId) {
                     when (destination) {
                         TopDestination.HOME, TopDestination.DISCOVER -> key(destination) {
-                            BrowseDestination(destination, feeds, model.content, model::play,
+                            BrowseDestination(destination, feeds, model.content, model::play, model::playAll,
                                 { station -> if (account == null) openLogin() else model.playStation(station) },
                                 model::retryBrowse, player.currentTrack)
                         }
