@@ -1,29 +1,42 @@
 package com.kutv.music.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import com.kutv.music.R
 import com.kutv.music.core.model.*
 import com.kutv.music.data.TvContentRepository
 import com.kutv.music.direct.KugouAccount
+import com.kutv.music.ui.components.MediaPosterCard
+import com.kutv.music.ui.components.TrackListSkeleton
+import com.kutv.music.ui.components.TvStatePanel
 import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** The next page starts when the footer enters the viewport. Existing rows keep their focus nodes. */
 @Composable
-internal fun <T> PagedContent(load: suspend (String?) -> Result<PagedResult<T>>, id: (T) -> String,
-    body: @Composable (List<T>, (@Composable () -> Unit)?) -> Unit) {
+internal fun <T> PagedContent(
+    load: suspend (String?) -> Result<PagedResult<T>>,
+    id: (T) -> String,
+    body: @Composable (List<T>, (@Composable () -> Unit)?) -> Unit,
+) {
     val request by rememberUpdatedState(load)
     var items by remember { mutableStateOf(emptyList<T>()) }
     var cursor by remember { mutableStateOf<String?>(null) }
@@ -50,46 +63,152 @@ internal fun <T> PagedContent(load: suspend (String?) -> Result<PagedResult<T>>,
                 } ?: "内容暂时无法读取"
             })
         }
-        if (error != null) Column(horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(error.orEmpty(), color = glass.secondary)
-            GlassButton({ error = null; attempt++ }, Modifier.contentEdges(first = items.isEmpty(), last = true)) { Text("重新加载") }
+        when {
+            error != null -> Column(
+                Modifier.fillMaxWidth().padding(vertical = TvSpace.LG),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
+            ) {
+                Text(
+                    text = error.orEmpty(),
+                    color = glass.secondary,
+                    fontSize = TvType.Body,
+                    lineHeight = TvType.BodyLine,
+                )
+                GlassButton(
+                    onClick = { error = null; attempt++ },
+                    modifier = Modifier.contentEdges(first = items.isEmpty(), last = true),
+                    emphasis = ButtonEmphasis.PRIMARY,
+                ) {
+                    Text("重新加载", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            items.isEmpty() -> TrackListSkeleton(rows = 5)
+            else -> Box(
+                Modifier.fillMaxWidth().padding(vertical = TvSpace.MD),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "正在加载更多…",
+                    color = glass.secondary,
+                    fontSize = TvType.Body,
+                    lineHeight = TvType.BodyLine,
+                )
+            }
         }
-        else Text("正在加载…", color = glass.secondary, modifier = Modifier.padding(10.dp))
     }
     body(items, if (more) footer else null)
 }
 
 @Composable
-internal fun CollectionGrid(cards: List<ContentCard>, open: (ContentCard) -> Unit, footer: (@Composable () -> Unit)?) {
-    if (cards.isEmpty() && footer == null) { EmptyContent("这里还没有收藏"); return }
-    LazyVerticalGrid(GridCells.Adaptive(145.dp), Modifier.fillMaxSize().fadingListEdges(), contentPadding = browsePadding(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+internal fun CollectionGrid(
+    cards: List<ContentCard>,
+    open: (ContentCard) -> Unit,
+    footer: (@Composable () -> Unit)?,
+    emptyMessage: String = "这里还没有收藏",
+) {
+    if (cards.isEmpty() && footer == null) {
+        TvStatePanel(
+            iconRes = R.drawable.ic_music_note,
+            title = emptyMessage,
+            message = "去发现页浏览更多推荐，或尝试切换其他分类",
+        )
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(144.dp),
+        modifier = Modifier.fillMaxSize().fadingListEdges(),
+        contentPadding = browsePadding(),
+        horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+        verticalArrangement = Arrangement.spacedBy(TvSpace.MD),
+    ) {
         itemsIndexed(cards, key = { _, c -> c.id }) { i, card ->
-            GlassAction({ open(card) }, Modifier.fillMaxWidth().contentEdges(first = i == 0), size = FocusSize.CARD) {
-                Column(Modifier.fillMaxWidth().padding(9.dp)) {
-                    AsyncArtwork(card.artworkUrl, Modifier.fillMaxWidth().height(82.dp).clip(glassShape))
-                    Text(card.title, Modifier.padding(5.dp), color = glass.ink, fontSize = 16.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+            MediaPosterCard(
+                title = card.title,
+                imageUrl = card.artworkUrl,
+                onClick = { open(card) },
+                modifier = Modifier.fillMaxWidth().contentEdges(first = i == 0),
+            )
         }
         if (footer != null) item(span = { GridItemSpan(maxLineSpan) }) { footer() }
-
     }
 }
 
 @Composable
-internal fun CollectionDetail(repo: TvContentRepository, kind: ContentKind, id: String, title: String,
-    play: (Track, List<Track>) -> Unit) = key(kind, id) {
+internal fun CollectionDetail(
+    repo: TvContentRepository,
+    kind: ContentKind,
+    id: String,
+    title: String,
+    onPlayAll: ((List<Track>) -> Unit)? = null,
+    play: (Track, List<Track>) -> Unit,
+) = key(kind, id) {
     // Cards use typed route ids; repository endpoints take the underlying KuGou id.
     val rawId = id.removePrefix(if (kind == ContentKind.ALBUM) "album:" else "playlist:")
-    PagedContent(load = { cursor -> if (kind == ContentKind.ALBUM) repo.albumTracks(rawId, cursor)
-        else repo.playlistTracks(rawId, cursor) }, id = Track::id) { tracks, footer -> SongList(title, tracks, footer, play = play) }
+    PagedContent(
+        load = { cursor ->
+            if (kind == ContentKind.ALBUM) repo.albumTracks(rawId, cursor)
+            else repo.playlistTracks(rawId, cursor)
+        },
+        id = Track::id,
+    ) { tracks, footer ->
+        SongList(
+            title = title,
+            tracks = tracks,
+            footer = footer,
+            onPlayAll = if (onPlayAll != null && tracks.isNotEmpty()) ({ onPlayAll(tracks) }) else null,
+            focusPlayAllFirst = false,
+            play = play,
+        )
+    }
 }
 
-private val sections = listOf(LibrarySection.FAVORITE_SONGS to "红心收藏", LibrarySection.HISTORY to "最近播放",
-    LibrarySection.CREATED_PLAYLISTS to "自建歌单", LibrarySection.FAVORITE_PLAYLISTS to "收藏歌单", LibrarySection.FAVORITE_ALBUMS to "收藏专辑")
+private data class LibraryTileSpec(
+    val section: LibrarySection,
+    val title: String,
+    val subtitle: String,
+    val iconRes: Int,
+    val accentTile: Boolean = false,
+)
+
+private val primaryLibraryTiles = listOf(
+    LibraryTileSpec(
+        section = LibrarySection.FAVORITE_SONGS,
+        title = "红心收藏",
+        subtitle = "我喜欢的全部歌曲",
+        iconRes = R.drawable.ic_heart_filled,
+        accentTile = true,
+    ),
+    LibraryTileSpec(
+        section = LibrarySection.HISTORY,
+        title = "最近播放",
+        subtitle = "随时继续上次的旋律",
+        iconRes = R.drawable.ic_history,
+    ),
+)
+
+private val secondaryLibraryTiles = listOf(
+    LibraryTileSpec(
+        section = LibrarySection.CREATED_PLAYLISTS,
+        title = "自建歌单",
+        subtitle = "亲手整理的个人曲单",
+        iconRes = R.drawable.ic_playlist,
+    ),
+    LibraryTileSpec(
+        section = LibrarySection.FAVORITE_PLAYLISTS,
+        title = "收藏歌单",
+        subtitle = "来自发现页的心仪歌单",
+        iconRes = R.drawable.ic_folder_heart,
+    ),
+    LibraryTileSpec(
+        section = LibrarySection.FAVORITE_ALBUMS,
+        title = "收藏专辑",
+        subtitle = "珍藏的完整音乐作品",
+        iconRes = R.drawable.ic_album,
+    ),
+)
+
+private val sections = (primaryLibraryTiles + secondaryLibraryTiles).map { it.section to it.title }
 
 @Composable
 internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, login: () -> Unit) {
@@ -101,31 +220,147 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
     val title = sections.find { it.first == active }?.second.orEmpty()
     val liked by model.favoriteKeys.collectAsState()
     val additions by model.favoriteAdditions.collectAsState()
+
     BackHandler(enabled = active != null) {
         focus?.pendingEntry = true
         if (collection != null) collection = null else section = null
     }
+
     if (active == null) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Text("我的音乐", color = glass.ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            GlassAction(login, Modifier.fillMaxWidth().contentEdges(first = true), size = FocusSize.CARD) {
-                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    account?.avatarUrl?.let { AsyncArtwork(it, Modifier.size(54.dp).clip(pillShape)); Spacer(Modifier.width(14.dp)) }
-                    Column { Text(account?.nickname ?: "登录酷狗账号", color = glass.ink, fontSize = 22.sp)
-                        Text(if (account == null) "扫码登录解锁完整曲库与收藏" else "管理账号", color = glass.secondary, fontSize = 15.sp) }
+        val openSection: (LibrarySection) -> Unit = { dest ->
+            if (account == null) login()
+            else {
+                focus?.pendingEntry = true
+                section = dest
+            }
+        }
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = "我的音乐",
+                color = glass.ink,
+                fontSize = TvType.PageTitle,
+                lineHeight = TvType.PageTitleLine,
+                fontWeight = FontWeight.Bold,
+            )
+
+            // 账号卡：首焦入口，按 Up 回到顶部导航
+            GlassAction(
+                onClick = login,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(78.dp)
+                    .contentEdges(first = true, entry = true),
+                size = FocusSize.ROW,
+                surfaceStyle = SurfaceStyle.RAISED,
+                shapeOverride = RoundedCornerShape(TvRadius.LG),
+            ) {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = TvSpace.LG),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (account?.avatarUrl != null) {
+                        AsyncArtwork(account.avatarUrl, Modifier.size(48.dp).clip(CircleShape))
+                    } else {
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .background(glass.surfaceFocused, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_nav_user),
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = glass.ink,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(TvSpace.MD))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = account?.nickname ?: "登录酷狗账号",
+                            color = glass.ink,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (account == null) {
+                                "扫码登录解锁完整曲库与收藏"
+                            } else if (account.membership == "none") {
+                                "已连接酷狗账号"
+                            } else {
+                                "酷狗 ${account.membership.uppercase()} 会员"
+                            },
+                            color = glass.secondary,
+                            fontSize = TvType.Body,
+                            lineHeight = TvType.BodyLine,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .background(
+                                if (account == null) glass.accent else glass.surfaceFocused,
+                                pillShape,
+                            )
+                            .padding(horizontal = TvSpace.MD, vertical = TvSpace.XS),
+                    ) {
+                        Text(
+                            text = if (account == null) "扫码登录" else "管理账号",
+                            color = if (account == null) glass.onAccent else glass.ink,
+                            fontSize = TvType.Body,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                sections.forEach { (dest, label) -> GlassAction({
-                    if (account == null) login() else { focus?.pendingEntry = true; section = dest }
-                }, Modifier.weight(1f).height(79.dp).contentEdges(last = true), size = FocusSize.CARD) {
-                    Text(label, color = glass.ink, fontSize = 16.sp)
-                } }
+
+            // 2+3 均衡大卡片网格：第 1 行 2 张高频大卡
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+            ) {
+                primaryLibraryTiles.forEach { spec ->
+                    LibraryEntryCard(
+                        spec = spec,
+                        modifier = Modifier.weight(1f).height(104.dp),
+                        onClick = { openSection(spec.section) },
+                    )
+                }
+            }
+
+            // 第 2 行 3 张歌单与专辑卡（每张均挂载 contentEdges(last = true) 以直达 MiniPlayer）
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+            ) {
+                secondaryLibraryTiles.forEach { spec ->
+                    LibraryEntryCard(
+                        spec = spec,
+                        modifier = Modifier.weight(1f).height(96.dp).contentEdges(last = true),
+                        onClick = { openSection(spec.section) },
+                    )
+                }
             }
         }
     } else if (collection != null) {
-        CollectionDetail(model.content, if (active == LibrarySection.FAVORITE_ALBUMS) ContentKind.ALBUM else ContentKind.PLAYLIST,
-            collection!!, collectionTitle, model::play)
+        CollectionDetail(
+            repo = model.content,
+            kind = if (active == LibrarySection.FAVORITE_ALBUMS) ContentKind.ALBUM else ContentKind.PLAYLIST,
+            id = collection!!,
+            title = collectionTitle,
+            onPlayAll = model::playAll,
+            play = model::play,
+        )
     } else key(active) {
         PagedContent(load = { model.content.librarySection(active, it) }, id = ContentCard::id) { cards, footer ->
             if (active == LibrarySection.HISTORY || active == LibrarySection.FAVORITE_SONGS) {
@@ -135,10 +370,80 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
                         .filter { liked?.contains(it.favoriteKey()) != false }
                         .distinctBy { it.favoriteKey() }
                 }
-                SongList(title, tracks, footer, play = model::play)
-            } else Column {
-                Box(Modifier.padding(horizontal = 16.dp)) { DetailTitle(title) }
-                CollectionGrid(cards, { card -> collection = card.detailId ?: card.id; collectionTitle = card.title; focus?.pendingEntry = true }, footer)
+                SongList(
+                    title = title,
+                    tracks = tracks,
+                    footer = footer,
+                    onPlayAll = if (tracks.isNotEmpty()) ({ model.playAll(tracks) }) else null,
+                    focusPlayAllFirst = false,
+                    play = model::play,
+                )
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.padding(horizontal = TvSpace.SM)) { DetailTitle(title) }
+                    CollectionGrid(
+                        cards = cards,
+                        open = { card ->
+                            collection = card.detailId ?: card.id
+                            collectionTitle = card.title
+                            focus?.pendingEntry = true
+                        },
+                        footer = footer,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryEntryCard(
+    spec: LibraryTileSpec,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val iconContainerBg: Color = if (spec.accentTile) glass.accentSoft else glass.surfaceRaised
+    val iconTint: Color = if (spec.accentTile) glass.accent else glass.ink
+    GlassAction(
+        onClick = onClick,
+        modifier = modifier,
+        size = FocusSize.CARD,
+        surfaceStyle = SurfaceStyle.QUIET,
+        shapeOverride = RoundedCornerShape(TvRadius.LG),
+    ) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+        ) {
+            Box(
+                Modifier.size(46.dp).background(iconContainerBg, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(spec.iconRes),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = iconTint,
+                )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = spec.title,
+                    color = glass.ink,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = spec.subtitle,
+                    color = glass.secondary,
+                    fontSize = TvType.Body,
+                    lineHeight = TvType.BodyLine,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

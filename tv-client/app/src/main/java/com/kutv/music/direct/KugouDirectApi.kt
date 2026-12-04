@@ -349,7 +349,17 @@ class KugouDirectApi(
     fun rememberTracks(tracks: List<Track>): List<Track> = remember(tracks)
 
     private fun remember(tracks: List<Track>): List<Track> = tracks.also { items ->
-        synchronized(bindings) { items.forEach { bindings[it.id] = it } }
+        synchronized(bindings) {
+            items.forEach { incoming ->
+                val existing = bindings[incoming.id]
+                bindings[incoming.id] = if (existing == null) incoming else incoming.copy(
+                    album = incoming.album.ifBlank { existing.album },
+                    artworkUri = incoming.artworkUri.ifBlank { existing.artworkUri },
+                    durationMs = if (incoming.durationMs > 0L) incoming.durationMs else existing.durationMs,
+                    mvId = incoming.mvId ?: existing.mvId,
+                )
+            }
+        }
     }
 
     private fun extractStreamUrl(body: JSONObject): String {

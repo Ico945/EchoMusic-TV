@@ -14,18 +14,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -34,13 +35,37 @@ import com.kutv.music.ui.LocalRegion
 import com.kutv.music.ui.LocalShellFocus
 
 enum class FocusSize(val scale: Float) {
-    CARD(TvDesignTokens.HERO_FOCUS_SCALE), ROW(TvDesignTokens.FOCUS_SCALE), PILL(TvDesignTokens.FOCUS_SCALE)
+    CARD(TvDesignTokens.HERO_FOCUS_SCALE),
+    ROW(TvDesignTokens.FOCUS_SCALE),
+    PILL(TvDesignTokens.FOCUS_SCALE),
 }
 
-private val easeOut = CubicBezierEasing(.25f, 1f, .5f, 1f)
-val glassShape = RoundedCornerShape(TvDesignTokens.RADIUS_CARD_DP.dp)
+enum class SurfaceStyle {
+    NONE,
+    QUIET,
+    RAISED,
+    GLASS,
+    ACCENT,
+    PURE_LIGHT,
+}
+
+enum class ButtonEmphasis {
+    PRIMARY,
+    SECONDARY,
+    QUIET,
+    DANGER,
+    PURE_LIGHT,
+}
+
+private val easeOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+val glassShape = RoundedCornerShape(TvRadius.MD)
+val heroShape = RoundedCornerShape(TvRadius.XL)
 val pillShape = RoundedCornerShape(50)
 
+/**
+ * 浮层专用半透明液态玻璃表面（TopNav / MiniPlayer / Dialog / Toast）。
+ * 仅使用渐变与细高光描边，不使用耗性能的实时背景模糊。
+ */
 @Composable
 fun Modifier.glassSurface(shape: Shape = glassShape, selected: Boolean = false): Modifier {
     val colors = glass
@@ -51,31 +76,94 @@ fun Modifier.glassSurface(shape: Shape = glassShape, selected: Boolean = false):
     return background(fill, shape).border(TvDesignTokens.GLASS_EDGE_DP.dp, edge, shape)
 }
 
+/**
+ * 静默极简表面：日常状态无刺眼白框，保持客厅大屏信息干净通透。
+ */
 @Composable
-fun Modifier.glassFocus(focused: Boolean, size: FocusSize, shape: Shape): Modifier {
+fun Modifier.quietSurface(shape: Shape = glassShape, selected: Boolean = false): Modifier {
     val colors = glass
-    val fraction = animateFloatAsState(if (focused) 1f else 0f,
-        tween(TvDesignTokens.FOCUS_TRANSITION_MS.toInt(), easing = easeOut), label = "remote-focus")
-    val glow = remember(colors) { Brush.linearGradient(listOf(colors.ring, Color.White.copy(alpha = if (colors.dark) .22f else .52f))) }
-    return zIndex(if (focused) 1f else 0f).graphicsLayer {
-        val progress = fraction.value
-        scaleX = 1f + (size.scale - 1f) * progress
-        scaleY = scaleX
-        shadowElevation = if (colors.dark) 0f else 19.dp.toPx() * progress
-        this.shape = shape
-        clip = false
-        ambientShadowColor = colors.shadow
-        spotShadowColor = colors.shadow
-    }.then(if (focused && colors.dark) Modifier.drawWithCache {
-        // Elevation shadows show through translucent glass. Paint the halo outside its silhouette.
-        val silhouette = Path().apply { addOutline(shape.createOutline(this@drawWithCache.size, layoutDirection, this@drawWithCache)) }
-        val strokes = listOf(14.dp, 9.dp, 5.dp).map { Stroke(it.toPx()) }
-        onDrawBehind {
-            clipPath(silhouette, ClipOp.Difference) {
-                for (stroke in strokes) drawPath(silhouette, Color.White.copy(alpha = .035f * fraction.value), style = stroke)
-            }
+    return background(if (selected) colors.surfaceRaised else colors.surfaceQuiet, shape)
+}
+
+/**
+ * 遥控器焦点动效（170ms 极速响应）：放大 + 清晰高光环 + 柔和外景深光晕。
+ * 当 isolatedRing == true（例如纯白主按钮）时，在按钮外围留出隔离深色间隔后再绘制高对比外扩环。
+ */
+@Composable
+fun Modifier.glassFocus(
+    focused: Boolean,
+    size: FocusSize,
+    shape: Shape,
+    isolatedRing: Boolean = false,
+): Modifier {
+    val colors = glass
+    val fraction = animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = tween(TvMotion.FocusMs, easing = easeOut),
+        label = "remote-focus",
+    )
+    val glow = remember(colors) {
+        Brush.linearGradient(
+            listOf(
+                colors.ring,
+                colors.ring.copy(alpha = if (colors.dark) 0.34f else 0.56f),
+            )
+        )
+    }
+    val targetScale = if (isolatedRing) 1.08f else size.scale
+    return zIndex(if (focused) 1f else 0f)
+        .graphicsLayer {
+            val progress = fraction.value
+            scaleX = 1f + (targetScale - 1f) * progress
+            scaleY = scaleX
+            shadowElevation = if (colors.dark) 0f else 14.dp.toPx() * progress
+            this.shape = shape
+            clip = false
+            ambientShadowColor = colors.shadow
+            spotShadowColor = colors.shadow
         }
-    } else Modifier).then(if (focused) Modifier.border(if (colors.dark) 1.5.dp else 1.dp, glow, shape) else Modifier)
+        .then(
+            if (focused && isolatedRing) {
+                Modifier.drawWithCache {
+                    val silhouette = Path().apply {
+                        addOutline(shape.createOutline(this@drawWithCache.size, layoutDirection, this@drawWithCache))
+                    }
+                    // 在按钮轮廓外部画出 3dp 深色隔离带 + 2.5dp 高对比外环（不依赖模糊）
+                    val outerRingStroke = Stroke(11.dp.toPx())
+                    val innerGapStroke = Stroke(6.dp.toPx())
+                    val ringColor = if (colors.dark) Color.White else Color(0xFF1D1D1F)
+                    val gapColor = colors.base.copy(alpha = 0.94f)
+                    onDrawBehind {
+                        clipPath(silhouette, ClipOp.Difference) {
+                            drawPath(silhouette, ringColor.copy(alpha = fraction.value), style = outerRingStroke)
+                            drawPath(silhouette, gapColor.copy(alpha = fraction.value), style = innerGapStroke)
+                        }
+                    }
+                }
+            } else if (focused && colors.dark) {
+                Modifier.drawWithCache {
+                    val silhouette = Path().apply {
+                        addOutline(shape.createOutline(this@drawWithCache.size, layoutDirection, this@drawWithCache))
+                    }
+                    val strokes = listOf(12.dp, 7.dp, 3.dp).map { Stroke(it.toPx()) }
+                    onDrawBehind {
+                        clipPath(silhouette, ClipOp.Difference) {
+                            for (stroke in strokes) {
+                                drawPath(
+                                    silhouette,
+                                    Color.White.copy(alpha = 0.032f * fraction.value),
+                                    style = stroke,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else Modifier
+        )
+        .then(
+            if (focused && !isolatedRing) Modifier.border(1.5.dp, glow, shape)
+            else Modifier
+        )
 }
 
 @Composable
@@ -85,37 +173,124 @@ internal fun GlassAction(
     size: FocusSize = FocusSize.PILL,
     selected: Boolean = false,
     material: Boolean = true,
+    surfaceStyle: SurfaceStyle? = null,
+    shapeOverride: Shape? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val shape = if (size == FocusSize.PILL) pillShape else glassShape
+    val shape = shapeOverride ?: if (size == FocusSize.PILL) pillShape else glassShape
+    val resolvedStyle = surfaceStyle ?: when {
+        selected && !material -> SurfaceStyle.RAISED
+        !material -> SurfaceStyle.NONE
+        selected -> SurfaceStyle.RAISED
+        else -> SurfaceStyle.QUIET
+    }
+    val colors = glass
     val shell = LocalShellFocus.current
     val region = LocalRegion.current
     val anchor = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
+
     DisposableEffect(shell, anchor) {
         shell?.attached?.add(anchor)
         onDispose { shell?.forget(anchor) }
     }
-    Box(modifier.focusRequester(anchor).onFocusChanged {
-        focused = it.isFocused
-        if (it.isFocused) shell?.record(anchor, region)
-    }.glassFocus(focused, size, shape)
-        .then(if (material || selected) Modifier.glassSurface(shape, selected) else Modifier)
-        .then(if (focused) Modifier.background(if (glass.dark)
-            androidx.compose.ui.graphics.lerp(Color.White, LocalAlbumAccent.current, .12f).copy(alpha = .16f)
-            else Color.White.copy(alpha = .92f), shape) else Modifier)
-        .clip(shape)
-        .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center) {
-        CompositionLocalProvider(LocalContentColor provides glass.ink) { content() }
+
+    val surfaceModifier = when (resolvedStyle) {
+        SurfaceStyle.NONE -> Modifier
+        SurfaceStyle.QUIET -> Modifier.quietSurface(shape, selected = false)
+        SurfaceStyle.RAISED -> Modifier.quietSurface(shape, selected = true)
+        SurfaceStyle.GLASS -> Modifier.glassSurface(shape, selected = selected)
+        SurfaceStyle.ACCENT -> Modifier.background(colors.accent, shape)
+        SurfaceStyle.PURE_LIGHT -> Modifier.background(colors.pureControlBg, shape)
+    }
+
+    val focusTintModifier = if (focused) {
+        when (resolvedStyle) {
+            SurfaceStyle.ACCENT -> Modifier.background(colors.accent, shape)
+            SurfaceStyle.PURE_LIGHT -> Modifier.background(colors.pureControlBg, shape)
+            else -> Modifier.background(
+                if (colors.dark) lerp(colors.surfaceFocused, LocalAlbumAccent.current, 0.08f)
+                else colors.surfaceFocused,
+                shape,
+            )
+        }
+    } else Modifier
+
+    val contentTint = when (resolvedStyle) {
+        SurfaceStyle.ACCENT -> colors.onAccent
+        SurfaceStyle.PURE_LIGHT -> colors.pureControlInk
+        else -> colors.ink
+    }
+
+    val isolatedRing = resolvedStyle == SurfaceStyle.PURE_LIGHT
+    Box(
+        modifier
+            .focusRequester(anchor)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) shell?.record(anchor, region)
+            }
+            .glassFocus(focused, size, shape, isolatedRing = isolatedRing)
+            .then(surfaceModifier)
+            .then(focusTintModifier)
+            .clip(shape)
+            .clickable(
+                remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides contentTint) {
+            content()
+        }
     }
 }
 
 @Composable
-internal fun GlassButton(onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false,
-    content: @Composable RowScope.() -> Unit) {
-    GlassAction(onClick, modifier, selected = selected) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
-            content = content)
+internal fun GlassButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    emphasis: ButtonEmphasis = ButtonEmphasis.SECONDARY,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val colors = glass
+    val style = when (emphasis) {
+        ButtonEmphasis.PRIMARY -> SurfaceStyle.ACCENT
+        ButtonEmphasis.PURE_LIGHT -> SurfaceStyle.PURE_LIGHT
+        ButtonEmphasis.DANGER -> SurfaceStyle.NONE
+        ButtonEmphasis.QUIET -> if (selected) SurfaceStyle.RAISED else SurfaceStyle.QUIET
+        ButtonEmphasis.SECONDARY -> if (selected) SurfaceStyle.RAISED else SurfaceStyle.QUIET
+    }
+    val extraBackground = when {
+        emphasis == ButtonEmphasis.DANGER -> Modifier.background(colors.dangerSoft, pillShape)
+        emphasis == ButtonEmphasis.SECONDARY && selected -> Modifier.background(colors.accentSoft, pillShape)
+        else -> Modifier
+    }
+    val textColor = when (emphasis) {
+        ButtonEmphasis.PRIMARY -> colors.onAccent
+        ButtonEmphasis.PURE_LIGHT -> colors.pureControlInk
+        ButtonEmphasis.DANGER -> colors.danger
+        else -> colors.ink
+    }
+    GlassAction(
+        onClick = onClick,
+        modifier = modifier,
+        size = FocusSize.PILL,
+        selected = selected,
+        surfaceStyle = style,
+    ) {
+        Box(extraBackground) {
+            CompositionLocalProvider(LocalContentColor provides textColor) {
+                Row(
+                    Modifier.padding(horizontal = TvSpace.LG, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    content = content,
+                )
+            }
+        }
     }
 }

@@ -17,25 +17,41 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import com.kutv.music.R
 import com.kutv.music.core.model.*
 import com.kutv.music.data.TvContentRepository
+import com.kutv.music.ui.components.HomeHeroSkeleton
+import com.kutv.music.ui.components.MediaPosterCard
 import com.kutv.music.ui.components.MusicArtworkCard
+import com.kutv.music.ui.components.PosterShelfSkeleton
+import com.kutv.music.ui.components.TvStatePanel
 import com.kutv.music.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class Detail { DAILY, CHART, PLAYLIST, ARTIST, ALBUM }
 
 @Composable
-internal fun BrowseDestination(page: TopDestination, feeds: BrowseFeeds, repo: TvContentRepository,
-    play: (Track, List<Track>) -> Unit, playAll: (List<Track>) -> Unit, tune: (RadioStation) -> Unit, retry: () -> Unit,
-    current: Track?) {
+internal fun BrowseDestination(
+    page: TopDestination,
+    feeds: BrowseFeeds,
+    repo: TvContentRepository,
+    play: (Track, List<Track>) -> Unit,
+    playAll: (List<Track>) -> Unit,
+    tune: (RadioStation) -> Unit,
+    retry: () -> Unit,
+    current: Track?,
+) {
     var detail by rememberSaveable { mutableStateOf<Detail?>(null) }
     var id by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
@@ -43,6 +59,7 @@ internal fun BrowseDestination(page: TopDestination, feeds: BrowseFeeds, repo: T
     var returning by rememberSaveable { mutableStateOf(false) }
     val focus = LocalShellFocus.current
     val holder = rememberSaveableStateHolder()
+
     fun open(type: Detail, key: String, label: String, anchor: String) {
         focus?.top()
         origin = anchor
@@ -51,44 +68,99 @@ internal fun BrowseDestination(page: TopDestination, feeds: BrowseFeeds, repo: T
         detail = type
         focus?.pendingEntry = true
     }
+
     BackHandler(enabled = detail != null) {
         focus?.top()
         returning = true
         detail = null
     }
+
     when (detail) {
-        Detail.DAILY -> SongList(title, feeds.dailyTracks, onPlayAll = { playAll(feeds.dailyTracks) }, play = play)
+        Detail.DAILY -> SongList(
+            title = title,
+            tracks = feeds.dailyTracks,
+            onPlayAll = { playAll(feeds.dailyTracks) },
+            play = play,
+            focusPlayAllFirst = true,
+        )
         Detail.CHART, Detail.ARTIST -> key(id) {
-            PagedContent(load = { cursor -> if (detail == Detail.CHART) repo.ranking(id, cursor)
-                else repo.artistTracks(id.removePrefix("artist:"), cursor) }, id = Track::id) { tracks, footer ->
-                SongList(title, tracks, footer, play = play)
+            PagedContent(
+                load = { cursor ->
+                    if (detail == Detail.CHART) repo.ranking(id, cursor)
+                    else repo.artistTracks(id.removePrefix("artist:"), cursor)
+                },
+                id = Track::id,
+            ) { tracks, footer ->
+                SongList(
+                    title = title,
+                    tracks = tracks,
+                    footer = footer,
+                    onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks) }) else null,
+                    play = play,
+                    focusPlayAllFirst = false,
+                )
             }
         }
-        Detail.PLAYLIST, Detail.ALBUM -> CollectionDetail(repo, if (detail == Detail.ALBUM) ContentKind.ALBUM
-            else ContentKind.PLAYLIST, id, title, play)
+        Detail.PLAYLIST, Detail.ALBUM -> key(detail, id) {
+            val isAlbum = detail == Detail.ALBUM
+            val rawId = id.removePrefix(if (isAlbum) "album:" else "playlist:")
+            PagedContent(
+                load = { cursor ->
+                    if (isAlbum) repo.albumTracks(rawId, cursor)
+                    else repo.playlistTracks(rawId, cursor)
+                },
+                id = Track::id,
+            ) { tracks, footer ->
+                SongList(
+                    title = title,
+                    tracks = tracks,
+                    footer = footer,
+                    onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks) }) else null,
+                    play = play,
+                    focusPlayAllFirst = false,
+                )
+            }
+        }
         null -> holder.SaveableStateProvider("gallery") {
             val anchor: (String) -> Modifier = { tag ->
-                Modifier.testTag(tag).then(if (returning && origin == tag) Modifier.composed {
-                    val target = remember { FocusRequester() }
-                    LaunchedEffect(target) {
-                        withFrameNanos { }
-                        if (target.requestFocus()) returning = false
-                    }
-                    Modifier.focusRequester(target)
-                } else Modifier)
+                Modifier.testTag(tag).then(
+                    if (returning && origin == tag) Modifier.composed {
+                        val target = remember { FocusRequester() }
+                        LaunchedEffect(target) {
+                            withFrameNanos { }
+                            if (target.requestFocus()) returning = false
+                        }
+                        Modifier.focusRequester(target)
+                    } else Modifier
+                )
             }
             val select: (ContentCard, String) -> Unit = { card, tag ->
-                open(when (card.kind) {
-                    ContentKind.ARTIST -> Detail.ARTIST
-                    ContentKind.ALBUM -> Detail.ALBUM
-                    else -> Detail.PLAYLIST
-                }, card.detailId ?: card.id, card.title, tag)
+                open(
+                    when (card.kind) {
+                        ContentKind.ARTIST -> Detail.ARTIST
+                        ContentKind.ALBUM -> Detail.ALBUM
+                        else -> Detail.PLAYLIST
+                    },
+                    card.detailId ?: card.id,
+                    card.title,
+                    tag,
+                )
             }
-            if (page == TopDestination.HOME) HomeGallery(feeds, play, tune, select, anchor, retry, current) {
-                open(Detail.DAILY, "daily", "每日精选", "daily-hero")
+            if (page == TopDestination.HOME) {
+                HomeGallery(feeds, play, tune, select, anchor, retry, current) {
+                    open(Detail.DAILY, "daily", "每日精选", "daily-hero")
+                }
+            } else {
+                DiscoveryGallery(
+                    feeds = feeds,
+                    repo = repo,
+                    chart = { chart, tag -> open(Detail.CHART, chart.id, chart.title, tag) },
+                    open = select,
+                    tune = tune,
+                    anchor = anchor,
+                    retry = retry,
+                )
             }
-            else DiscoveryGallery(feeds, repo, { chart, tag -> open(Detail.CHART, chart.id, chart.title, tag) },
-                select, tune, anchor, retry)
         }
     }
 }
@@ -111,7 +183,10 @@ private fun galleryScroll(firstRow: LazyListState? = null): LazyListState {
                     firstRow?.scrollToItem(0)
                     withFrameNanos { }
                     if (focus != null && focus.pendingEntry && focus.entryRevision == revision &&
-                        focus.firstContent?.requestFocus() == true) focus.pendingEntry = false
+                        focus.firstContent?.requestFocus() == true
+                    ) {
+                        focus.pendingEntry = false
+                    }
                 }
             }
         }
@@ -122,47 +197,131 @@ private fun galleryScroll(firstRow: LazyListState? = null): LazyListState {
 }
 
 @Composable
-private fun HomeGallery(feeds: BrowseFeeds, play: (Track, List<Track>) -> Unit, tune: (RadioStation) -> Unit,
-    open: (ContentCard, String) -> Unit, anchor: (String) -> Modifier, retry: () -> Unit,
-    current: Track?, openDaily: () -> Unit) {
+private fun HomeGallery(
+    feeds: BrowseFeeds,
+    play: (Track, List<Track>) -> Unit,
+    tune: (RadioStation) -> Unit,
+    open: (ContentCard, String) -> Unit,
+    anchor: (String) -> Modifier,
+    retry: () -> Unit,
+    current: Track?,
+    openDaily: () -> Unit,
+) {
     val home = feeds.home
     val daily = feeds.dailyTracks
     val newSongs = home?.shelves?.find { it.id == "new" }?.tracks.orEmpty()
     val lists = feeds.shelfPlaylists
     val albums = feeds.gallery?.newAlbums.orEmpty()
     val stations = feeds.stations
-    LazyColumn(Modifier.fillMaxSize().fadingListEdges().testTag("home-feed"), state = galleryScroll(), contentPadding = browsePadding(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+
+    LazyColumn(
+        Modifier.fillMaxSize().fadingListEdges().testTag("home-feed"),
+        state = galleryScroll(),
+        contentPadding = browsePadding(),
+        verticalArrangement = Arrangement.spacedBy(TvSpace.LG),
+    ) {
         item("hero") {
             if (daily.isEmpty()) {
-                if (!feeds.homeReady) LoadingShelf("每日精选", 137)
+                if (!feeds.homeReady) {
+                    HomeHeroSkeleton(Modifier.padding(horizontal = TvSpace.SM).height(144.dp))
+                }
                 return@item
             }
             val first = daily.first()
-            Row(horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-                GlassAction(openDaily, Modifier.weight(1.55f).height(137.dp)
-                    .contentEdges(first = true).then(anchor("daily-hero")), size = FocusSize.CARD) {
-                    Row(Modifier.fillMaxSize().padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AsyncArtwork(first.artworkUri, Modifier.size(115.dp).clip(RoundedCornerShape(15.dp)))
-                        Column(Modifier.padding(horizontal = 15.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("为你推荐", color = glass.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text("每日精选", color = glass.ink, fontSize = 29.sp, fontWeight = FontWeight.Bold)
-                            Caption("收录《${first.displayTitle()}》等 ${daily.size} 首今日推荐", 2)
+            val accentTint = LocalAlbumAccent.current
+            val haloAlpha = if (glass.dark) 0.18f else 0.10f
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM),
+                horizontalArrangement = Arrangement.spacedBy(TvSpace.LG),
+            ) {
+                GlassAction(
+                    onClick = openDaily,
+                    modifier = Modifier
+                        .weight(1.62f)
+                        .height(144.dp)
+                        .contentEdges(first = true)
+                        .then(anchor("daily-hero")),
+                    size = FocusSize.CARD,
+                    surfaceStyle = SurfaceStyle.RAISED,
+                    shapeOverride = heroShape,
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(accentTint.copy(alpha = haloAlpha), Color.Transparent),
+                                )
+                            )
+                    ) {
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = TvSpace.MD, vertical = TvSpace.SM),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AsyncArtwork(
+                                first.artworkUri,
+                                Modifier.size(116.dp).clip(RoundedCornerShape(TvRadius.MD)),
+                            )
+                            Column(
+                                Modifier.padding(start = TvSpace.LG, end = TvSpace.XS),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "每日精选",
+                                    color = glass.ink,
+                                    fontSize = 26.sp,
+                                    lineHeight = 32.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Caption("收录《${first.displayTitle()}》等 ${daily.size} 首今日推荐", lines = 2)
+                                Row(
+                                    modifier = Modifier
+                                        .background(
+                                            if (glass.dark) Color.Black.copy(alpha = 0.28f)
+                                            else Color.White.copy(alpha = 0.72f),
+                                            pillShape,
+                                        )
+                                        .padding(horizontal = TvSpace.SM, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_play),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp),
+                                        tint = glass.accent,
+                                    )
+                                    Text(
+                                        text = "立即聆听",
+                                        color = glass.ink,
+                                        fontSize = TvType.Body,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
                     val recent = current ?: home?.shelves?.find { it.id == "history" }?.tracks?.firstOrNull()
                     val quick = recent ?: newSongs.firstOrNull() ?: first
-                    QuickCard(if (recent != null) "继续收听" else "新声速听", quick.displayTitle(), quick.artworkUri,
-                        Modifier.contentEdges(first = true, entry = false)) {
+                    QuickCard(
+                        label = if (recent != null) "继续收听" else "新声速听",
+                        title = quick.displayTitle(),
+                        image = quick.artworkUri,
+                        modifier = Modifier.contentEdges(first = true, entry = false),
+                    ) {
                         play(quick, if (recent != null) listOf(recent) else newSongs)
                     }
                     val list = feeds.heroPlaylist
-                    if (list != null) QuickCard("歌单精选", list.title, list.artworkUrl, anchor("quick-list")) {
-                        open(list, "quick-list")
-                    } else stations.firstOrNull()?.let { station ->
-                        QuickCard("电台直达", station.title, station.artwork, Modifier) { tune(station) }
+                    if (list != null) {
+                        QuickCard("歌单精选", list.title, list.artworkUrl, anchor("quick-list")) {
+                            open(list, "quick-list")
+                        }
+                    } else {
+                        stations.firstOrNull()?.let { station ->
+                            QuickCard("电台直达", station.title, station.artwork, Modifier) { tune(station) }
+                        }
                     }
                 }
             }
@@ -172,10 +331,21 @@ private fun HomeGallery(feeds: BrowseFeeds, play: (Track, List<Track>) -> Unit, 
         }
         if (newSongs.isNotEmpty()) item("songs") {
             ShelfTitle("新声首发")
-            ShelfRow { itemsIndexed(newSongs, key = { _, song -> song.id }) { index, song ->
-                MusicArtworkCard(song, { play(song, newSongs) }, Modifier.testTag("release-" + song.id)
-                    .contentEdges(first = daily.isEmpty() && lists.isEmpty(), entry = daily.isEmpty() && lists.isEmpty() && index == 0))
-            } }
+            ShelfRow {
+                itemsIndexed(newSongs, key = { _, song -> song.id }) { index, song ->
+                    MusicArtworkCard(
+                        track = song,
+                        onClick = { play(song, newSongs) },
+                        modifier = Modifier
+                            .width(136.dp)
+                            .testTag("release-" + song.id)
+                            .contentEdges(
+                                first = daily.isEmpty() && lists.isEmpty(),
+                                entry = daily.isEmpty() && lists.isEmpty() && index == 0,
+                            ),
+                    )
+                }
+            }
         } else if (albums.isNotEmpty()) item("albums") {
             CardShelf("新声首发", albums, "home-album", daily.isEmpty() && lists.isEmpty(), anchor, open)
         }
@@ -190,11 +360,22 @@ private fun HomeGallery(feeds: BrowseFeeds, play: (Track, List<Track>) -> Unit, 
 
 @Composable
 private fun QuickCard(label: String, title: String, image: String, modifier: Modifier, click: () -> Unit) {
-    GlassAction(click, modifier.fillMaxWidth().height(64.dp), size = FocusSize.ROW) {
-        Row(Modifier.fillMaxSize().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AsyncArtwork(image, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
-            Column(Modifier.padding(horizontal = 12.dp)) {
-                Text(label, color = glass.accent, fontSize = 12.sp)
+    GlassAction(
+        onClick = click,
+        modifier = modifier.fillMaxWidth().height(66.dp),
+        size = FocusSize.ROW,
+        surfaceStyle = SurfaceStyle.QUIET,
+    ) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AsyncArtwork(image, Modifier.size(50.dp).clip(RoundedCornerShape(TvRadius.SM)))
+            Column(
+                Modifier.padding(start = TvSpace.SM, end = TvSpace.XS),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(label, color = glass.accent, fontSize = TvType.Body, fontWeight = FontWeight.Medium)
                 CardTitle(title)
             }
         }
@@ -202,8 +383,15 @@ private fun QuickCard(label: String, title: String, image: String, modifier: Mod
 }
 
 @Composable
-private fun DiscoveryGallery(feeds: BrowseFeeds, repo: TvContentRepository, chart: (RankingSummary, String) -> Unit,
-    open: (ContentCard, String) -> Unit, tune: (RadioStation) -> Unit, anchor: (String) -> Modifier, retry: () -> Unit) {
+private fun DiscoveryGallery(
+    feeds: BrowseFeeds,
+    repo: TvContentRepository,
+    chart: (RankingSummary, String) -> Unit,
+    open: (ContentCard, String) -> Unit,
+    tune: (RadioStation) -> Unit,
+    anchor: (String) -> Modifier,
+    retry: () -> Unit,
+) {
     val gallery = feeds.gallery
     val charts = gallery?.rankings.orEmpty()
     val lists = gallery?.newPlaylists.orEmpty()
@@ -225,57 +413,142 @@ private fun DiscoveryGallery(feeds: BrowseFeeds, repo: TvContentRepository, char
     }
     val grid = remember(filtered) { filtered.orEmpty().distinctBy { it.id }.chunked(5) }
     val posters = rememberLazyListState()
-    LazyColumn(Modifier.fillMaxSize().fadingListEdges(), state = galleryScroll(posters), contentPadding = browsePadding(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+
+    LazyColumn(
+        Modifier.fillMaxSize().fadingListEdges(),
+        state = galleryScroll(posters),
+        contentPadding = browsePadding(),
+        verticalArrangement = Arrangement.spacedBy(TvSpace.LG),
+    ) {
         item("charts") {
             if (charts.isEmpty()) {
-                if (!feeds.galleryReady) LoadingShelf("官方榜单", 140)
+                if (!feeds.galleryReady) PosterShelfSkeleton("官方榜单", count = 4)
                 return@item
             }
             ShelfTitle("官方榜单")
-            ShelfRow(posters) { itemsIndexed(charts, key = { _, c -> c.id }) { i, c ->
-                val tag = "chart-" + i
-                GlassAction({ chart(c, tag) }, Modifier.width(202.dp).then(anchor(tag))
-                    .contentEdges(first = true, entry = i == 0), size = FocusSize.CARD) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Box(Modifier.fillMaxWidth().height(91.dp)) {
-                            AsyncArtwork(c.artworkUrl, Modifier.fillMaxSize())
-                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .76f)))))
-                            Text(c.title, Modifier.align(Alignment.BottomStart).padding(start = 13.dp, bottom = 8.dp),
-                                color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp, maxLines = 1)
-                        }
-                        if (c.previews.isNotEmpty()) Column(Modifier.padding(horizontal = 13.dp, vertical = 7.dp)) {
-                            c.previews.take(2).forEachIndexed { index, song -> Caption("${index + 1}   $song") }
+            ShelfRow(posters) {
+                itemsIndexed(charts, key = { _, c -> c.id }) { i, c ->
+                    val tag = "chart-" + i
+                    var artFailed by remember(c.artworkUrl) { mutableStateOf(c.artworkUrl.isBlank()) }
+                    GlassAction(
+                        onClick = { chart(c, tag) },
+                        modifier = Modifier
+                            .width(224.dp)
+                            .semantics { contentDescription = c.title }
+                            .then(anchor(tag))
+                            .contentEdges(first = true, entry = i == 0),
+                        size = FocusSize.CARD,
+                        surfaceStyle = SurfaceStyle.QUIET,
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Box(Modifier.fillMaxWidth().height(100.dp)) {
+                                AsyncArtwork(c.artworkUrl, Modifier.fillMaxSize()) { loaded, failed ->
+                                    artFailed = !loaded && failed
+                                }
+                                if (artFailed) {
+                                    Box(
+                                        Modifier.fillMaxSize().background(
+                                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))
+                                        )
+                                    )
+                                    Text(
+                                        text = c.title,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (c.previews.isNotEmpty()) {
+                                Column(
+                                    Modifier.padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    c.previews.take(2).forEachIndexed { index, song ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(TvSpace.XS),
+                                        ) {
+                                            Text(
+                                                text = "${index + 1}",
+                                                color = glass.tertiary,
+                                                fontSize = TvType.NumericMeta,
+                                                style = TvType.TabularStyle,
+                                            )
+                                            Text(
+                                                text = song,
+                                                color = glass.secondary,
+                                                fontSize = TvType.Body,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            } }
+            }
         }
         if (lists.isNotEmpty()) item("categories") {
             ShelfTitle("精选歌单")
-            ShelfRow { items(listOf<PlaylistCategory?>(null) + categories) { option ->
-                GlassButton({ category = option?.id }, Modifier.contentEdges(first = charts.isEmpty(), entry = charts.isEmpty() && option == null),
-                    selected = option?.id == category) { Text(option?.name ?: "全部", color = glass.ink, fontSize = 14.sp) }
-            } }
+            ShelfRow {
+                items(listOf<PlaylistCategory?>(null) + categories) { option ->
+                    val isSelected = option?.id == category
+                    GlassButton(
+                        onClick = { category = option?.id },
+                        modifier = Modifier.contentEdges(first = charts.isEmpty(), entry = charts.isEmpty() && option == null),
+                        selected = isSelected,
+                    ) {
+                        Text(
+                            text = option?.name ?: "全部",
+                            color = if (isSelected) glass.ink else glass.secondary,
+                            fontSize = TvType.Body,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
         }
         if (category != null && grid.isEmpty()) item {
-            Box(Modifier.fillMaxWidth().height(95.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().height(112.dp), contentAlignment = Alignment.Center) {
                 Caption(if (filtered == null) "正在加载歌单…" else "这个分类暂无歌单")
             }
         }
         items(grid, key = { "grid-" + it.first().id }) { row ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM),
+                horizontalArrangement = Arrangement.spacedBy(TvSpace.LG),
+            ) {
                 row.forEach { card ->
                     val tag = "grid-" + card.id
-                    CoverTile(card.title, card.artworkUrl, Modifier.weight(1f).then(anchor(tag))) { open(card, tag) }
+                    CoverTile(card.title, card.artworkUrl, Modifier.weight(1f).then(anchor(tag))) {
+                        open(card, tag)
+                    }
                 }
                 repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-        if (feeds.stations.isNotEmpty()) item("stations") { RadioShelf(feeds.stations, tune, charts.isEmpty() && lists.isEmpty()) }
+        if (feeds.stations.isNotEmpty()) item("stations") {
+            RadioShelf(feeds.stations, tune, charts.isEmpty() && lists.isEmpty())
+        }
         val artists = gallery?.artists.orEmpty()
         if (artists.isNotEmpty()) item("artists") {
-            CardShelf("热门歌手", artists, "artist", charts.isEmpty() && lists.isEmpty() && feeds.stations.isEmpty(), anchor, open)
+            CardShelf(
+                title = "热门歌手",
+                cards = artists,
+                prefix = "artist",
+                first = charts.isEmpty() && lists.isEmpty() && feeds.stations.isEmpty(),
+                anchor = anchor,
+                open = open,
+                circularArtwork = true,
+            )
         }
         if (charts.isEmpty() && lists.isEmpty() && feeds.stations.isEmpty() && artists.isEmpty()) item {
             FeedStatus(feeds.galleryReady && feeds.radioReady, retry)
@@ -286,66 +559,130 @@ private fun DiscoveryGallery(feeds: BrowseFeeds, repo: TvContentRepository, char
 @Composable
 private fun RadioShelf(stations: List<RadioStation>, tune: (RadioStation) -> Unit, first: Boolean) {
     ShelfTitle("热门电台")
-    ShelfRow { itemsIndexed(stations, key = { _, s -> s.id }) { i, s ->
-        CoverTile(s.title, s.artwork, Modifier.width(132.dp).testTag("station-" + s.id).contentEdges(first = first, entry = first && i == 0)) { tune(s) }
-    } }
-}
-
-@Composable
-private fun CardShelf(title: String, cards: List<ContentCard>, prefix: String, first: Boolean,
-    anchor: (String) -> Modifier, open: (ContentCard, String) -> Unit) {
-    ShelfTitle(title)
-    ShelfRow { itemsIndexed(cards, key = { _, c -> c.id }) { i, c ->
-        val tag = "$prefix-${c.id}"
-        CoverTile(c.title, c.artworkUrl, Modifier.width(132.dp).then(anchor(tag)).contentEdges(first = first, entry = first && i == 0)) {
-            open(c, tag)
-        }
-    } }
-}
-
-@Composable
-private fun CoverTile(title: String, image: String, modifier: Modifier, click: () -> Unit) {
-    GlassAction(click, modifier, size = FocusSize.CARD) {
-        Column(Modifier.fillMaxWidth().padding(6.dp)) {
-            AsyncArtwork(image, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
-            Box(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) { CardTitle(title) }
+    ShelfRow {
+        itemsIndexed(stations, key = { _, s -> s.id }) { i, s ->
+            CoverTile(
+                title = s.title,
+                image = s.artwork,
+                modifier = Modifier
+                    .width(136.dp)
+                    .testTag("station-" + s.id)
+                    .contentEdges(first = first, entry = first && i == 0),
+            ) { tune(s) }
         }
     }
+}
+
+@Composable
+private fun CardShelf(
+    title: String,
+    cards: List<ContentCard>,
+    prefix: String,
+    first: Boolean,
+    anchor: (String) -> Modifier,
+    open: (ContentCard, String) -> Unit,
+    circularArtwork: Boolean = false,
+) {
+    ShelfTitle(title)
+    ShelfRow {
+        itemsIndexed(cards, key = { _, c -> c.id }) { i, c ->
+            val tag = "$prefix-${c.id}"
+            CoverTile(
+                title = c.title,
+                image = c.artworkUrl,
+                modifier = Modifier
+                    .width(136.dp)
+                    .then(anchor(tag))
+                    .contentEdges(first = first, entry = first && i == 0),
+                circularArtwork = circularArtwork,
+            ) {
+                open(c, tag)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverTile(
+    title: String,
+    image: String,
+    modifier: Modifier,
+    circularArtwork: Boolean = false,
+    click: () -> Unit,
+) {
+    MediaPosterCard(
+        title = title,
+        imageUrl = image,
+        onClick = click,
+        modifier = modifier,
+        circularArtwork = circularArtwork,
+    )
 }
 
 @Composable
 private fun ShelfRow(state: LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) {
-    LazyRow(state = state, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    // 充足的上下左右内边距，确保 1.06f 焦点缩放及光晕阴影不被 LazyRow 边界裁切
+    LazyRow(
+        state = state,
+        contentPadding = PaddingValues(horizontal = TvSpace.SM, vertical = TvSpace.SM),
+        horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+        content = content,
+    )
 }
 
 @Composable
 private fun ShelfTitle(title: String) {
-    Text(title, Modifier.padding(start = 6.dp), color = glass.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    Text(
+        text = title,
+        modifier = Modifier.padding(start = TvSpace.SM, bottom = TvSpace.XXS),
+        color = glass.ink,
+        fontSize = TvType.SectionTitle,
+        lineHeight = TvType.SectionTitleLine,
+        fontWeight = FontWeight.Bold,
+    )
 }
 
 @Composable
 private fun CardTitle(title: String) {
-    Text(title, color = glass.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-        maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(
+        text = title,
+        color = glass.ink,
+        fontSize = TvType.Title,
+        lineHeight = TvType.TitleLine,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
 private fun Caption(text: String, lines: Int = 1) {
-    Text(text, color = glass.secondary, fontSize = 13.sp, lineHeight = 17.sp, maxLines = lines, overflow = TextOverflow.Ellipsis)
-}
-
-@Composable
-private fun LoadingShelf(title: String, height: Int) {
-    Box(Modifier.fillMaxWidth().height(height.dp).glassSurface().padding(16.dp), contentAlignment = Alignment.BottomStart) {
-        ShelfTitle(title)
-    }
+    Text(
+        text = text,
+        color = glass.secondary,
+        fontSize = TvType.Body,
+        lineHeight = TvType.BodyLine,
+        maxLines = lines,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
 private fun FeedStatus(ready: Boolean, retry: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-        if (ready) GlassButton(retry, Modifier.contentEdges(first = true, last = true)) { Text("重新加载推荐") }
-        else Text("正在准备音乐…", color = glass.secondary)
+    if (ready) {
+        TvStatePanel(
+            iconRes = R.drawable.ic_music_note,
+            title = "内容暂未加载",
+            message = "请检查网络状态后重新获取推荐内容",
+            actionLabel = "重新加载推荐",
+            onAction = retry,
+            actionModifier = Modifier.contentEdges(first = true, last = true),
+            modifier = Modifier.height(260.dp),
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(TvSpace.LG)) {
+            HomeHeroSkeleton(Modifier.padding(horizontal = TvSpace.SM).height(144.dp))
+            PosterShelfSkeleton("灵感乐辑")
+        }
     }
 }

@@ -1,5 +1,6 @@
 package com.kutv.music.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -8,33 +9,60 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.tv.material3.Icon
-import com.kutv.music.R
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import com.kutv.music.R
 import com.kutv.music.core.model.Track
 import com.kutv.music.ui.components.TrackRow
+import com.kutv.music.ui.components.TvStatePanel
 import com.kutv.music.ui.theme.*
 
 @Composable
-internal fun SongList(title: String, tracks: List<Track>, footer: (@Composable () -> Unit)? = null,
-    onPlayAll: (() -> Unit)? = null, play: (Track, List<Track>) -> Unit) {
+internal fun SongList(
+    title: String,
+    tracks: List<Track>,
+    footer: (@Composable () -> Unit)? = null,
+    onPlayAll: (() -> Unit)? = null,
+    focusPlayAllFirst: Boolean = true,
+    play: (Track, List<Track>) -> Unit,
+) {
     if (tracks.isEmpty() && footer == null) {
-        Column { DetailTitle(title); EmptyContent("暂无歌曲") }
+        Column(Modifier.fillMaxSize()) {
+            DetailTitle(title)
+            EmptyContent("暂无歌曲")
+        }
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxWidth().fadingListEdges(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = browsePadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().fadingListEdges(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        contentPadding = browsePadding(),
+        verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
+    ) {
+        // 页头始终占单个 item，保证定位索引（如 DailySelectionTest 第 30 项）稳定
         item {
-            if (onPlayAll == null) DetailTitle(title)
-            else DailySelectionHeader(title, tracks.size, onPlayAll)
+            when {
+                onPlayAll == null -> DetailTitle(title)
+                focusPlayAllFirst -> DailySelectionHeader(title, tracks.size, onPlayAll)
+                else -> CollectionListHeader(title, tracks.size, onPlayAll)
+            }
         }
         itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
-            Box(Modifier.fillMaxWidth(.94f)) {
-                TrackRow(index, track, { play(track, tracks) },
-                    Modifier.contentEdges(first = index == 0 && onPlayAll == null, last = index == tracks.lastIndex && footer == null))
-            }
+            val isFirstRow = index == 0
+            TrackRow(
+                index = index,
+                track = track,
+                onClick = { play(track, tracks) },
+                modifier = Modifier.contentEdges(
+                    first = isFirstRow && onPlayAll == null,
+                    entry = isFirstRow && (onPlayAll == null || !focusPlayAllFirst),
+                    last = index == tracks.lastIndex && footer == null,
+                ),
+            )
         }
         if (footer != null) item { footer() }
     }
@@ -42,37 +70,108 @@ internal fun SongList(title: String, tracks: List<Track>, footer: (@Composable (
 
 @Composable
 private fun DailySelectionHeader(title: String, count: Int, playAll: () -> Unit) {
-    Row(Modifier.fillMaxWidth(.94f).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(20.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, color = glass.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            Text("今天为你挑选的 $count 首歌，每日更新。", color = glass.secondary, fontSize = 15.sp)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = TvSpace.XS, vertical = TvSpace.SM),
+        horizontalArrangement = Arrangement.spacedBy(TvSpace.LG),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
+            Text(
+                text = title,
+                color = glass.ink,
+                fontSize = TvType.HeroTitle,
+                lineHeight = TvType.HeroTitleLine,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "今天为你挑选的 $count 首歌，每日更新。",
+                color = glass.secondary,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+            )
         }
-        GlassButton(playAll, Modifier.contentEdges(first = true).testTag("daily-play-all"), selected = true) {
-            Icon(painterResource(R.drawable.ic_play), null, Modifier.size(18.dp), tint = glass.accent)
-            Spacer(Modifier.width(7.dp))
-            Text("播放全部", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        GlassButton(
+            onClick = playAll,
+            modifier = Modifier.contentEdges(first = true).testTag("daily-play-all"),
+            emphasis = ButtonEmphasis.PRIMARY,
+        ) {
+            Icon(painterResource(R.drawable.ic_play), null, Modifier.size(16.dp), tint = glass.onAccent)
+            Spacer(Modifier.width(TvSpace.XS))
+            Text("播放全部", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun CollectionListHeader(title: String, count: Int, playAll: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = TvSpace.XS, vertical = TvSpace.SM),
+        horizontalArrangement = Arrangement.spacedBy(TvSpace.LG),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
+            Text(
+                text = title,
+                color = glass.ink,
+                fontSize = TvType.PageTitle,
+                lineHeight = TvType.PageTitleLine,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TvSpace.XS),
+            ) {
+                Text(
+                    text = "共 $count 首歌曲",
+                    color = glass.secondary,
+                    fontSize = TvType.Body,
+                    lineHeight = TvType.BodyLine,
+                    style = TvType.TabularStyle,
+                )
+            }
+        }
+        GlassButton(
+            onClick = playAll,
+            modifier = Modifier.contentEdges(first = true, entry = false),
+            emphasis = ButtonEmphasis.PRIMARY,
+        ) {
+            Icon(painterResource(R.drawable.ic_play), null, Modifier.size(16.dp), tint = glass.onAccent)
+            Spacer(Modifier.width(TvSpace.XS))
+            Text("播放全部", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
         }
     }
 }
 
 @Composable
 internal fun DetailTitle(title: String) {
-    Text(title, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        color = glass.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    Text(
+        text = title,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = TvSpace.XS, vertical = TvSpace.XS),
+        color = glass.ink,
+        fontSize = TvType.PageTitle,
+        lineHeight = TvType.PageTitleLine,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
 internal fun EmptyContent(label: String) {
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center) {
-        Box(Modifier.size(54.dp).glassSurface(pillShape), contentAlignment = Alignment.Center) {
-            androidx.tv.material3.Icon(androidx.compose.ui.res.painterResource(com.kutv.music.R.drawable.ic_queue),
-                null, Modifier.size(25.dp), tint = glass.secondary)
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(label, color = glass.secondary, fontSize = 18.sp)
-    }
+    TvStatePanel(
+        iconRes = R.drawable.ic_music_note,
+        title = label,
+        message = "这里暂时还没有内容，去其他栏目看看吧",
+    )
 }
 
-internal fun browsePadding() = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = TvDesignTokens.LIST_BOTTOM_DP.dp)
+internal fun browsePadding() = PaddingValues(
+    start = TvSpace.SM,
+    end = TvSpace.SM,
+    top = TvSpace.XS,
+    bottom = TvDesignTokens.LIST_BOTTOM_DP.dp,
+)

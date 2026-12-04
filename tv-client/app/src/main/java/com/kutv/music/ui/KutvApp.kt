@@ -1,31 +1,43 @@
 package com.kutv.music.ui
 
-import android.widget.Toast
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.tv.material3.Text
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kutv.music.ui.theme.*
-import androidx.compose.ui.platform.testTag
-import android.os.SystemClock
-import kotlinx.coroutines.delay
+import androidx.tv.material3.Text
+import com.kutv.music.R
 import com.kutv.music.application.playback.PlayerSnapshot
 import com.kutv.music.application.settings.TvSettingsRepository
 import com.kutv.music.direct.KugouSessionState
+import com.kutv.music.ui.components.HomeHeroSkeleton
+import com.kutv.music.ui.components.PosterShelfSkeleton
+import com.kutv.music.ui.components.TvStatePanel
+import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
+
+@Immutable
+internal data class ToastNotice(
+    val id: Long,
+    val text: String,
+    val isError: Boolean = false,
+)
 
 @Composable
 fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
@@ -43,13 +55,26 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
         facade?.setPositionUpdatesRequested(player.currentTrack != null)
         onStopOrDispose { facade?.setPositionUpdatesRequested(false) }
     }
+
+    // 递增 id 的悬浮玻璃轻提示，连续触发相同文案也能重置倒计时，避免竞态秒关
     val message by model.message.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    var banner by remember { mutableStateOf<ToastNotice?>(null) }
+    var noticeSeq by remember { mutableLongStateOf(0L) }
+
     LaunchedEffect(message, player.error?.errorId) {
-        val text = message ?: player.error?.message ?: return@LaunchedEffect
-        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        val errorText = player.error?.message
+        val text = message ?: errorText ?: return@LaunchedEffect
+        val isErr = message == null && errorText != null
+        noticeSeq++
+        banner = ToastNotice(id = noticeSeq, text = text, isError = isErr)
         if (message != null) model.dismissMessage()
         else player.error?.let { facade?.clearError(it.errorId) }
+    }
+    LaunchedEffect(banner?.id) {
+        if (banner != null) {
+            delay(TvMotion.BannerMs)
+            banner = null
+        }
     }
 
     var tab by rememberSaveable { mutableStateOf(TopDestination.HOME) }
@@ -87,10 +112,20 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
     LaunchedEffect(data, user) { if (data == DataConnection.READY) model.loadBrowse(user) }
     val liked by model.favoriteKeys.collectAsStateWithLifecycle()
     LaunchedEffect(user) { model.loadFavorites(user) }
-    val actions = remember(user, liked, model) { SongActions(liked.orEmpty(), { track ->
-        if (user == null) openLogin() else model.toggleFavorite(track, user)
-    }, { track -> if (!track.mvId.isNullOrBlank()) video = track },
-        { track -> model.command { playNext(track.id).also { if (it) model.notifyUser("已加入下一首播放") } } }, model::matchingVideo) }
+    val actions = remember(user, liked, model) {
+        SongActions(
+            favorites = liked.orEmpty(),
+            favorite = { track ->
+                if (user == null) openLogin() else model.toggleFavorite(track, user)
+            },
+            mv = { track -> if (!track.mvId.isNullOrBlank()) video = track },
+            enqueue = { track ->
+                model.command { playNext(track.id).also { if (it) model.notifyUser("已加入下一首播放") } }
+            },
+            findVideo = model::matchingVideo,
+        )
+    }
+
     LaunchedEffect(loginVisible, playerVisible, restoreLogin, restoreDock) {
         if (!loginVisible && restoreLogin) {
             withFrameNanos { }
@@ -98,7 +133,9 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
             restoreLogin = false
         } else if (!playerVisible && restoreDock) {
             withFrameNanos { }
-            if (playerOrigin != null) focus.restore(playerOrigin) else if (focus.hasMini) focus.mini.requestFocus() else focus.top()
+            if (playerOrigin != null) focus.restore(playerOrigin)
+            else if (focus.hasMini) focus.mini.requestFocus()
+            else focus.top()
             playerOrigin = null
             restoreDock = false
         }
@@ -112,7 +149,10 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
     BackHandler {
         when {
             loginVisible -> dismissLogin()
-            playerVisible -> { playerVisible = false; restoreDock = true }
+            playerVisible -> {
+                playerVisible = false
+                restoreDock = true
+            }
             focus.pendingEntry || focus.region != FocusRegion.NAV || overlay != null -> {
                 overlay = null
                 focus.top()
@@ -121,12 +161,20 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
             else -> exitDeadline = SystemClock.uptimeMillis() + 2200L
         }
     }
+
+    val fullscreenActive = loginVisible || playerVisible || video != null
+    val shellToastText = when {
+        fullscreenActive -> null
+        exitDeadline != 0L -> "再按一次退出应用"
+        else -> banner?.text
+    }
+    val shellToastError = exitDeadline == 0L && banner?.isError == true
     CompositionLocalProvider(LocalSongActions provides actions) {
         AppShell(
             focus = focus,
             tab = tab,
             destination = destination,
-            loginVisible = loginVisible || playerVisible || video != null,
+            loginVisible = fullscreenActive,
             onDestinationChange = { target ->
                 exitDeadline = 0L
                 focus.pendingEntry = false
@@ -147,6 +195,8 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
             onOpenPlayer = { playerOrigin = null; playerVisible = true },
             onPrevious = { model.command { previous() } },
             onNext = { model.command { next() } },
+            toastMessage = shellToastText,
+            toastIsError = shellToastError,
         ) {
             when (data) {
                 DataConnection.STARTING -> LoadingContent()
@@ -154,9 +204,16 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                 DataConnection.READY -> key(account?.account?.userId) {
                     when (destination) {
                         TopDestination.HOME, TopDestination.DISCOVER -> key(destination) {
-                            BrowseDestination(destination, feeds, model.content, model::play, model::playAll,
-                                { station -> if (account == null) openLogin() else model.playStation(station) },
-                                model::retryBrowse, player.currentTrack)
+                            BrowseDestination(
+                                page = destination,
+                                feeds = feeds,
+                                repo = model.content,
+                                play = model::play,
+                                playAll = model::playAll,
+                                tune = { station -> if (account == null) openLogin() else model.playStation(station) },
+                                retry = model::retryBrowse,
+                                current = player.currentTrack,
+                            )
                         }
                         TopDestination.LIBRARY -> LibraryScreen(model, account?.account, openLogin)
                         TopDestination.SEARCH -> RepositorySearchScreen(model.music, model.content, model::play)
@@ -166,58 +223,197 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                 }
             }
         }
+
         val current = player.currentTrack
         LaunchedEffect(current?.id, facade) {
-            if (facade != null && current == null && playerVisible) { playerVisible = false; focus.top() }
+            if (facade != null && current == null && playerVisible) {
+                playerVisible = false
+                focus.top()
+            }
         }
         if (playerVisible && current != null) {
-            val track = remember(current) { model.boundTrack(current.id) ?: current }
+            val bound = remember(current) { model.boundTrack(current.id) }
+            val track = remember(current, bound) {
+                if (bound == null) current
+                else bound.copy(
+                    artworkUri = bound.artworkUri.ifBlank { current.artworkUri },
+                    album = bound.album.ifBlank { current.album },
+                )
+            }
             val videoId = key(track.id) {
                 produceState(track.mvId, track.id) { value = model.matchingVideo(track) }.value
             }
-            NowPlayingScreen(player, remember(track, videoId) { track.copy(mvId = videoId) }, { model.command { seekBy(it) } },
-                { model.command { toggle() } }, { model.command { previous() } }, { model.command { next() } },
-                { model.command { setRepeatMode(when (state.value.repeatMode) { 0 -> "all"; 2 -> "one"; else -> "off" }) } },
-                { item -> model.command { selectQueueItem(item.id) } }, model::handleMedia, loginVisible || video != null,
-                { playerVisible = false; restoreDock = true })
+            NowPlayingScreen(
+                player = player,
+                track = remember(track, videoId) { track.copy(mvId = videoId) },
+                seek = { model.command { seekBy(it) } },
+                toggle = { model.command { toggle() } },
+                previous = { model.command { previous() } },
+                next = { model.command { next() } },
+                mode = {
+                    model.command {
+                        setRepeatMode(when (state.value.repeatMode) { 0 -> "all"; 2 -> "one"; else -> "off" })
+                    }
+                },
+                select = { item -> model.command { selectQueueItem(item.id) } },
+                media = model::handleMedia,
+                suspended = loginVisible || video != null,
+                externalToast = if (video == null && !loginVisible) banner else null,
+                fallbackArtworkUri = current.artworkUri,
+                close = {
+                    playerVisible = false
+                    restoreDock = true
+                },
+            )
         }
-        if (video != null) NativeMvScreen(video!!, model) { video = null }
-    }
-    if (exitDeadline != 0L) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Box(Modifier.padding(bottom = 86.dp).glassSurface(pillShape, true).padding(horizontal = 18.dp, vertical = 9.dp)) {
-            Text("再按一次退出应用", color = glass.ink)
+        if (video != null) {
+            NativeMvScreen(
+                track = video!!,
+                model = model,
+                externalToast = if (!loginVisible) banner else null,
+            ) { video = null }
         }
     }
-    if (loginVisible && data == DataConnection.READY) LoginPanel(model.auth, account, model::logout, dismissLogin)
+
+    if (loginVisible && data == DataConnection.READY) {
+        LoginPanel(model.auth, account, model::logout, dismissLogin)
+    }
 }
 
 @Composable
 private fun QualitySettings(settings: TvSettingsRepository) {
     var quality by remember { mutableStateOf(settings.get().defaultQuality) }
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        val appearance = LocalAppearance.current
-        val setAppearance = LocalSetAppearance.current
-        Text("外观", color = glass.ink, fontSize = 26.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Appearance.entries.forEach { option ->
-                GlassButton({ setAppearance(option) }, Modifier.contentEdges(first = true, entry = option == Appearance.DARK).testTag("theme-${option.name}"),
-                    selected = option == appearance) { Text(option.label) }
+    val appearance = LocalAppearance.current
+    val setAppearance = LocalSetAppearance.current
+    val cardShape = RoundedCornerShape(TvRadius.LG)
+
+    LazyColumn(
+        Modifier.fillMaxSize().fadingListEdges(),
+        contentPadding = browsePadding(),
+        verticalArrangement = Arrangement.spacedBy(TvSpace.MD),
+    ) {
+        item {
+            Text(
+                text = "设置",
+                color = glass.ink,
+                fontSize = TvType.PageTitle,
+                lineHeight = TvType.PageTitleLine,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        // 分组 1：外观主题
+        item {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(glass.surfaceRaised, cardShape)
+                    .padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
+                verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
+                    Text(
+                        text = "外观",
+                        color = glass.ink,
+                        fontSize = TvType.SectionTitle,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "选择适合客厅光线环境的深浅视觉风格",
+                        color = glass.secondary,
+                        fontSize = TvType.Body,
+                        lineHeight = TvType.BodyLine,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
+                    Appearance.entries.forEach { option ->
+                        val isSelected = option == appearance
+                        GlassButton(
+                            onClick = { setAppearance(option) },
+                            modifier = Modifier
+                                .contentEdges(first = true, entry = option == Appearance.DARK)
+                                .testTag("theme-${option.name}"),
+                            selected = isSelected,
+                        ) {
+                            Text(
+                                text = option.label,
+                                fontSize = TvType.Title,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
             }
         }
-        Text("默认播放音质", color = glass.ink, fontSize = 28.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("128" to "标准", "320" to "高品", "flac" to "无损").forEach { (id, label) ->
-                GlassButton(modifier = Modifier.contentEdges(last = true), onClick = {
-                    settings.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, id).onSuccess { quality = it.defaultQuality }
-                }) { Text(if (quality == id) "$label · 已选" else label) }
+
+        // 分组 2：默认播放音质
+        item {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(glass.surfaceRaised, cardShape)
+                    .padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
+                verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
+                    Text(
+                        text = "默认播放音质",
+                        color = glass.ink,
+                        fontSize = TvType.SectionTitle,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "高品与无损音质需酷狗账号权益及稳定网络环境",
+                        color = glass.secondary,
+                        fontSize = TvType.Body,
+                        lineHeight = TvType.BodyLine,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
+                    val options = listOf(
+                        "128" to "标准 128k",
+                        "320" to "高品 320k",
+                        "flac" to "无损 FLAC",
+                    )
+                    options.forEach { (id, label) ->
+                        val isSelected = quality == id
+                        GlassButton(
+                            onClick = {
+                                settings.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, id)
+                                    .onSuccess { quality = it.defaultQuality }
+                            },
+                            modifier = Modifier.contentEdges(last = true),
+                            selected = isSelected,
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = TvType.Title,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
             }
+        }
+
+        item {
+            Text(
+                text = "遥控器提示：方向键浏览，确认键播放，返回键快速回到顶部导航",
+                color = glass.tertiary,
+                fontSize = TvType.Body,
+                lineHeight = TvType.BodyLine,
+            )
         }
     }
 }
 
 /** A request belongs to the visible destination and account. Leaving cancels it, retry starts a fresh load. */
 @Composable
-internal fun <T> RepositoryContent(load: suspend () -> Result<T>, content: @Composable (T) -> Unit) {
+internal fun <T> RepositoryContent(
+    load: suspend () -> Result<T>,
+    loading: @Composable () -> Unit = { LoadingContent() },
+    content: @Composable (T) -> Unit,
+) {
     var attempt by remember { mutableIntStateOf(0) }
     val request by rememberUpdatedState(load)
     key(attempt) {
@@ -233,7 +429,7 @@ internal fun <T> RepositoryContent(load: suspend () -> Result<T>, content: @Comp
         }
         val result = response
         when {
-            result == null -> LoadingContent()
+            result == null -> loading()
             result.isFailure -> RepositoryErrorContent("酷狗内容暂时不可用，请检查网络后重试") { attempt++ }
             else -> content(result.getOrThrow())
         }
@@ -243,40 +439,34 @@ internal fun <T> RepositoryContent(load: suspend () -> Result<T>, content: @Comp
 @Composable
 private fun LoadingContent() {
     Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        modifier = Modifier.fillMaxSize().padding(browsePadding()),
+        verticalArrangement = Arrangement.spacedBy(TvSpace.LG),
     ) {
-        Text("正在准备音乐…", color = glass.ink, fontSize = 20.sp)
+        HomeHeroSkeleton(Modifier.padding(horizontal = TvSpace.SM).height(144.dp))
+        PosterShelfSkeleton("正在准备音乐…")
     }
 }
 
 @Composable
 private fun RepositoryErrorContent(message: String, onRetry: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text("内容加载失败", color = glass.ink, fontSize = 26.sp)
-        Spacer(Modifier.height(8.dp))
-        Text(message, color = glass.secondary, fontSize = 15.sp)
-        Spacer(Modifier.height(20.dp))
-        GlassButton(onClick = onRetry, modifier = Modifier.contentEdges(first = true, last = true)) { Text("重试", color = glass.ink) }
-    }
+    TvStatePanel(
+        iconRes = R.drawable.ic_music_note,
+        title = "内容加载失败",
+        message = message,
+        actionLabel = "重试",
+        onAction = onRetry,
+        actionModifier = Modifier.contentEdges(first = true, last = true),
+    )
 }
 
 @Composable
 internal fun LoginRequiredContent(onLogin: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text("此内容需要登录", color = glass.ink, fontSize = 26.sp)
-        Spacer(Modifier.height(8.dp))
-        Text("使用酷狗概念版 App 扫码登录你的酷狗账号", color = glass.secondary, fontSize = 15.sp)
-        Spacer(Modifier.height(20.dp))
-        GlassButton(onClick = onLogin, modifier = Modifier.contentEdges(first = true, last = true)) { Text("登录", color = glass.ink) }
-    }
+    TvStatePanel(
+        iconRes = R.drawable.ic_nav_user,
+        title = "此内容需要登录",
+        message = "使用酷狗概念版 App 扫码登录你的酷狗账号",
+        actionLabel = "登录",
+        onAction = onLogin,
+        actionModifier = Modifier.contentEdges(first = true, last = true),
+    )
 }

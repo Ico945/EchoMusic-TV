@@ -8,7 +8,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.unit.dp
 import com.kutv.music.core.model.Track
+import com.kutv.music.ui.components.TvBannerToast
 import com.kutv.music.ui.theme.AmbientBackground
+import com.kutv.music.ui.theme.LocalAlbumAccent
+import com.kutv.music.ui.theme.LocalPlaybackHighlight
+import com.kutv.music.ui.theme.PlaybackHighlight
+import com.kutv.music.ui.theme.TvSpace
+import com.kutv.music.ui.theme.albumPalette
 
 @Composable
 internal fun AppShell(
@@ -28,35 +34,85 @@ internal fun AppShell(
     onNext: () -> Unit,
     onOpenPlayer: () -> Unit,
     accountOpen: Boolean = false,
+    toastMessage: String? = null,
+    toastIsError: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val showMini = nowPlaying != null && destination != TopDestination.NOW_PLAYING && !loginVisible
     focus.activeTab = tab
     focus.hasMini = showMini
-    val palette = com.kutv.music.ui.theme.albumPalette(nowPlaying?.artworkUri)
-    CompositionLocalProvider(LocalShellFocus provides focus, com.kutv.music.ui.theme.LocalAlbumAccent provides palette.first()) {
+    val palette = albumPalette(nowPlaying?.artworkUri)
+    // 仅绑定低频的 currentTrackId 与 isPlaying，避免每秒进度刷新引起列表重组
+    val playbackHighlight = remember(nowPlaying?.id, isPlaying) {
+        PlaybackHighlight(currentTrackId = nowPlaying?.id, isPlaying = isPlaying)
+    }
+    CompositionLocalProvider(
+        LocalShellFocus provides focus,
+        LocalAlbumAccent provides palette.first(),
+        LocalPlaybackHighlight provides playbackHighlight,
+    ) {
         Box(Modifier.fillMaxSize()) {
             AmbientBackground(palette)
-            // Reserve the dock's visible footprint as well as end-of-list scroll clearance.
-            Box(Modifier.fillMaxSize().padding(start = 28.dp, end = 28.dp, top = 55.dp,
-                bottom = if (showMini) 80.dp else 0.dp)
-                .focusRequester(focus.content).focusProperties {
-                    onExit = {
-                        when (requestedFocusDirection) {
-                            FocusDirection.Up -> focus.top()
-                            FocusDirection.Down -> if (showMini) focus.mini.requestFocus()
-                            else -> Unit
+            // 统一安全区与底部 MiniPlayer 避让空间
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = TvSpace.XXL,
+                        end = TvSpace.XXL,
+                        top = 60.dp,
+                        bottom = if (showMini) 80.dp else 0.dp,
+                    )
+                    .focusRequester(focus.content)
+                    .focusProperties {
+                        onExit = {
+                            when (requestedFocusDirection) {
+                                FocusDirection.Up -> focus.top()
+                                FocusDirection.Down -> if (showMini) focus.mini.requestFocus()
+                                else -> Unit
+                            }
                         }
                     }
-                }.focusGroup(), content = content)
+                    .focusGroup(),
+                content = content,
+            )
             CompositionLocalProvider(LocalRegion provides FocusRegion.NAV) {
-                TopNav(focus, accountOpen, destination, accountLabel, onDestinationChange, onAccountClick,
-                    Modifier.align(Alignment.TopCenter).padding(horizontal = 36.dp, vertical = 4.dp))
+                TopNav(
+                    focus = focus,
+                    accountOpen = accountOpen,
+                    page = destination,
+                    accountLabel = accountLabel,
+                    navigate = onDestinationChange,
+                    account = onAccountClick,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = TvSpace.XXL, vertical = 6.dp),
+                )
             }
-            if (showMini) CompositionLocalProvider(LocalRegion provides FocusRegion.MINI) {
-                MiniPlayer(nowPlaying, isPlaying, positionMs, durationMs, onTogglePlay, onPrevious, onNext,
-                    onOpenPlayer, focus, Modifier.align(Alignment.BottomCenter).padding(bottom = 13.dp))
+            if (showMini) {
+                CompositionLocalProvider(LocalRegion provides FocusRegion.MINI) {
+                    MiniPlayer(
+                        track = nowPlaying,
+                        isPlaying = isPlaying,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        onTogglePlay = onTogglePlay,
+                        onPrevious = onPrevious,
+                        onNext = onNext,
+                        onOpenPlayer = onOpenPlayer,
+                        focus = focus,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 14.dp),
+                    )
+                }
             }
+            TvBannerToast(
+                message = toastMessage,
+                isError = toastIsError,
+                modifier = Modifier.align(Alignment.TopCenter),
+                topOffset = 62.dp,
+            )
         }
     }
 }

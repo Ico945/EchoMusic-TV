@@ -39,3 +39,7 @@ captures/
 *.iml
 .DS_Store
 Thumbs.db
+
+# Local agent skills workspace files
+.agents/
+skills-lock.json
