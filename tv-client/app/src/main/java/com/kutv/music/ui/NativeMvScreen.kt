@@ -191,7 +191,7 @@ internal fun NativeMvScreen(
         touch++
     }
 
-    FullscreenLayer(exit) {
+    FullscreenLayer(exit, keepScreenOn = true) {
         val exitFocus = remember { FocusRequester() }
         val playFocus = remember { FocusRequester() }
         val seekFocus = remember { FocusRequester() }

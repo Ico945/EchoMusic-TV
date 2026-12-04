@@ -107,7 +107,7 @@ fun ShimmerBox(
         label = "shimmer-offset",
     )
     val base = colors.surfaceQuiet
-    val highlight = if (colors.dark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.72f)
+    val highlight = if (colors.dark) Color.White.copy(alpha = 0.11f) else Color(0xFFFAF8F4).copy(alpha = 0.55f)
     val brush = Brush.linearGradient(
         colors = listOf(base, highlight, base),
         start = Offset(shift - 240f, 0f),

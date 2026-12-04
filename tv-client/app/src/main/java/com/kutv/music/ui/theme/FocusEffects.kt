@@ -104,10 +104,11 @@ fun Modifier.glassFocus(
     )
     val glow = remember(colors) {
         Brush.linearGradient(
-            listOf(
-                colors.ring,
-                colors.ring.copy(alpha = if (colors.dark) 0.34f else 0.56f),
-            )
+            if (colors.dark) {
+                listOf(colors.ring, colors.ring.copy(alpha = 0.34f))
+            } else {
+                listOf(colors.ring.copy(alpha = 0.62f), colors.ring.copy(alpha = 0.22f))
+            }
         )
     }
     val targetScale = if (isolatedRing) 1.08f else size.scale
@@ -116,7 +117,7 @@ fun Modifier.glassFocus(
             val progress = fraction.value
             scaleX = 1f + (targetScale - 1f) * progress
             scaleY = scaleX
-            shadowElevation = if (colors.dark) 0f else 14.dp.toPx() * progress
+            shadowElevation = if (colors.dark) 0f else 10.dp.toPx() * progress
             this.shape = shape
             clip = false
             ambientShadowColor = colors.shadow
@@ -128,10 +129,10 @@ fun Modifier.glassFocus(
                     val silhouette = Path().apply {
                         addOutline(shape.createOutline(this@drawWithCache.size, layoutDirection, this@drawWithCache))
                     }
-                    // 在按钮轮廓外部画出 3dp 深色隔离带 + 2.5dp 高对比外环（不依赖模糊）
+                    // 在按钮轮廓外部画出 3dp 隔离带 + 2.5dp 高对比外环（不依赖模糊）
                     val outerRingStroke = Stroke(11.dp.toPx())
                     val innerGapStroke = Stroke(6.dp.toPx())
-                    val ringColor = if (colors.dark) Color.White else Color(0xFF1D1D1F)
+                    val ringColor = if (colors.dark) Color.White else colors.accent.copy(alpha = 0.88f)
                     val gapColor = colors.base.copy(alpha = 0.94f)
                     onDrawBehind {
                         clipPath(silhouette, ClipOp.Difference) {
@@ -222,7 +223,7 @@ internal fun GlassAction(
         else -> colors.ink
     }
 
-    val isolatedRing = resolvedStyle == SurfaceStyle.PURE_LIGHT
+    val isolatedRing = resolvedStyle == SurfaceStyle.PURE_LIGHT || (!colors.dark && resolvedStyle == SurfaceStyle.ACCENT)
     Box(
         modifier
             .focusRequester(anchor)

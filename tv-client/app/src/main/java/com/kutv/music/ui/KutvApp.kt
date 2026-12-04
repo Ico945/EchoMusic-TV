@@ -21,6 +21,8 @@ import androidx.tv.material3.Text
 import com.kutv.music.R
 import com.kutv.music.application.playback.PlayerSnapshot
 import com.kutv.music.application.settings.TvSettingsRepository
+import com.kutv.music.core.model.PlaybackSource
+import com.kutv.music.core.model.Track
 import com.kutv.music.direct.KugouSessionState
 import com.kutv.music.ui.components.HomeHeroSkeleton
 import com.kutv.music.ui.components.PosterShelfSkeleton
@@ -197,26 +199,43 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
             onNext = { model.command { next() } },
             toastMessage = shellToastText,
             toastIsError = shellToastError,
+            onOpenPlayerFromShortcut = { playerOrigin = focus.current; playerVisible = true },
         ) {
             when (data) {
                 DataConnection.STARTING -> LoadingContent()
                 DataConnection.FAILED -> RepositoryErrorContent("本机音乐服务初始化失败", model::retryData)
                 DataConnection.READY -> key(account?.account?.userId) {
+                    val playTrack: (Track, List<Track>) -> Unit = { track, queueTracks ->
+                        if (account == null && track.source is PlaybackSource.Kugou) {
+                            model.notifyUser("请先登录酷狗账号后播放")
+                            openLogin()
+                        } else {
+                            model.play(track, queueTracks)
+                        }
+                    }
+                    val playQueue: (List<Track>) -> Unit = { queueTracks ->
+                        if (account == null && queueTracks.any { it.source is PlaybackSource.Kugou }) {
+                            model.notifyUser("请先登录酷狗账号后播放")
+                            openLogin()
+                        } else {
+                            model.playAll(queueTracks)
+                        }
+                    }
                     when (destination) {
                         TopDestination.HOME, TopDestination.DISCOVER -> key(destination) {
                             BrowseDestination(
                                 page = destination,
                                 feeds = feeds,
                                 repo = model.content,
-                                play = model::play,
-                                playAll = model::playAll,
+                                play = playTrack,
+                                playAll = playQueue,
                                 tune = { station -> if (account == null) openLogin() else model.playStation(station) },
                                 retry = model::retryBrowse,
                                 current = player.currentTrack,
                             )
                         }
                         TopDestination.LIBRARY -> LibraryScreen(model, account?.account, openLogin)
-                        TopDestination.SEARCH -> RepositorySearchScreen(model.music, model.content, model::play)
+                        TopDestination.SEARCH -> RepositorySearchScreen(model.music, model.content, playTrack)
                         TopDestination.SETTINGS -> QualitySettings(model.settings)
                         TopDestination.NOW_PLAYING -> Unit
                     }
@@ -225,6 +244,22 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
         }
 
         val current = player.currentTrack
+        val keepFullscreenAwake = (playerVisible && current != null) || video != null
+        val hostView = androidx.compose.ui.platform.LocalView.current
+        val hostWindow = remember(hostView) { hostView.context.findActivity()?.window }
+        DisposableEffect(hostView, hostWindow, keepFullscreenAwake) {
+            val previousKeepScreenOn = hostView.keepScreenOn
+            if (keepFullscreenAwake) {
+                hostView.keepScreenOn = true
+                hostWindow?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            onDispose {
+                if (keepFullscreenAwake) {
+                    hostView.keepScreenOn = previousKeepScreenOn
+                    hostWindow?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
         LaunchedEffect(current?.id, facade) {
             if (facade != null && current == null && playerVisible) {
                 playerVisible = false
@@ -398,7 +433,7 @@ private fun QualitySettings(settings: TvSettingsRepository) {
 
         item {
             Text(
-                text = "遥控器提示：方向键浏览，确认键播放，返回键快速回到顶部导航",
+                text = "遥控器提示：方向键浏览，确认键播放，返回键快速回到顶部导航，菜单键或顶部「播放中」入口随时直达全屏歌词",
                 color = glass.tertiary,
                 fontSize = TvType.Body,
                 lineHeight = TvType.BodyLine,
@@ -469,4 +504,10 @@ internal fun LoginRequiredContent(onLogin: () -> Unit) {
         onAction = onLogin,
         actionModifier = Modifier.contentEdges(first = true, last = true),
     )
+}
+
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

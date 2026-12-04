@@ -278,7 +278,7 @@ private fun HomeGallery(
                                     modifier = Modifier
                                         .background(
                                             if (glass.dark) Color.Black.copy(alpha = 0.28f)
-                                            else Color.White.copy(alpha = 0.72f),
+                                            else glass.ink.copy(alpha = 0.08f),
                                             pillShape,
                                         )
                                         .padding(horizontal = TvSpace.SM, vertical = 5.dp),

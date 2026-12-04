@@ -1,8 +1,22 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) {
+        file.inputStream().use(::load)
+    }
+}
+
+fun signingOption(propKey: String, envKey: String): String? =
+    keystoreProps.getProperty(propKey)?.trim()?.takeIf(String::isNotEmpty)
+        ?: providers.gradleProperty(propKey).orNull?.trim()?.takeIf(String::isNotEmpty)
+        ?: System.getenv(envKey)?.trim()?.takeIf(String::isNotEmpty)
 
 android {
     namespace = "com.kutv.music"
@@ -12,8 +26,8 @@ android {
         applicationId = "com.kutv.music"
         minSdk = 26 // Android 8.0，覆盖绝大多数 TV
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.5.0-native.7"
+        versionCode = 28
+        versionName = "0.5.0-native.8"
         // P1（第十轮）：androidTest 正确 Runner（否则 AndroidJUnit4 测试无法被设备发现/运行）
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -22,6 +36,28 @@ android {
         getByName("debug") {
             enableV1Signing = true
             enableV2Signing = true
+            enableV3Signing = true
+        }
+        create("release") {
+            val customPath = signingOption("storeFile", "KUTV_KEYSTORE_PATH")
+            val customStore = customPath?.let { path ->
+                rootProject.file(path).takeIf { it.isFile } ?: file(path).takeIf { it.isFile }
+            }
+            val debugConfig = signingConfigs.getByName("debug")
+            if (customStore != null) {
+                storeFile = customStore
+                storePassword = signingOption("storePassword", "KUTV_KEYSTORE_PASSWORD") ?: "android"
+                keyAlias = signingOption("keyAlias", "KUTV_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = signingOption("keyPassword", "KUTV_KEY_PASSWORD") ?: "android"
+            } else {
+                storeFile = debugConfig.storeFile
+                storePassword = debugConfig.storePassword
+                keyAlias = debugConfig.keyAlias
+                keyPassword = debugConfig.keyPassword
+            }
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
@@ -39,8 +75,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // 交付 APK 沿用已在电视上验证过的固定签名，避免覆盖安装失败。
-            signingConfig = signingConfigs.getByName("debug")
+            // 优先使用 keystore.properties / KUTV_KEYSTORE_* 指定的固定签名，确保各平台构建覆盖安装不冲突。
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

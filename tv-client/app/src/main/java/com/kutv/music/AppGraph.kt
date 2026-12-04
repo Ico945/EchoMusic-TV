@@ -113,6 +113,7 @@ object AppGraph {
                 credentialProvider = credentialStore::loadCredentials,
                 deviceProvider = deviceStore::getOrCreate,
                 ensureDeviceRegistered = { registrar.ensureRegistered() },
+                sessionManager = sessionManager,
             )
             musicRepository = KugouDirectMusicRepository(
                 gateway = directApi,

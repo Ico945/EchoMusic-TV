@@ -4,7 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -20,6 +24,7 @@ import com.kutv.music.core.model.Track
 import com.kutv.music.ui.components.TrackRow
 import com.kutv.music.ui.components.TvStatePanel
 import com.kutv.music.ui.theme.*
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun SongList(
@@ -37,7 +42,32 @@ internal fun SongList(
         }
         return
     }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val focus = LocalShellFocus.current
+    DisposableEffect(focus, listState) {
+        val enter: () -> Unit = {
+            if (listState.firstVisibleItemIndex == 0 && focus?.firstContent?.requestFocus() == true) {
+                focus.pendingEntry = false
+            } else {
+                focus?.pendingEntry = true
+                val revision = focus?.entryRevision
+                scope.launch {
+                    listState.scrollToItem(0)
+                    withFrameNanos { }
+                    if (focus != null && focus.pendingEntry && focus.entryRevision == revision &&
+                        focus.firstContent?.requestFocus() == true
+                    ) {
+                        focus.pendingEntry = false
+                    }
+                }
+            }
+        }
+        focus?.scrollToEntry = enter
+        onDispose { if (focus?.scrollToEntry === enter) focus.scrollToEntry = null }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxWidth().fadingListEdges(),
         horizontalAlignment = Alignment.CenterHorizontally,
         contentPadding = browsePadding(),

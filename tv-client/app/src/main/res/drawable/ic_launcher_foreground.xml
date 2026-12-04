@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 居中黑胶玻璃底座（完全落在 66dp 自适应安全圈内，视觉饱满） -->
+    <path
+        android:pathData="M54,54m-29,0a29,29 0,1 1,58 0a29,29 0,1 1,-58 0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="76"
+                android:endY="76"
+                android:startX="32"
+                android:startY="32"
+                android:type="linear">
+                <item
+                    android:color="#FF242938"
+                    android:offset="0" />
+                <item
+                    android:color="#FF141720"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,54m-28.5,0a28.5,28.5 0,1 1,57 0a28.5,28.5 0,1 1,-57 0"
+        android:strokeWidth="1.4"
+        android:strokeColor="#3DFFFFFF" />
+    <!-- EchoMusic 三柱律动音浪标识 -->
+    <path
+        android:fillColor="#FFFF8274"
+        android:pathData="M42.5,42L42.5,42A3.5,3.5 0,0 1,46 45.5L46,62.5A3.5,3.5 0,0 1,42.5 66L42.5,66A3.5,3.5 0,0 1,39 62.5L39,45.5A3.5,3.5 0,0 1,42.5 42z" />
+    <path
+        android:pathData="M54,35L54,35A3.75,3.75 0,0 1,57.75 38.75L57.75,69.25A3.75,3.75 0,0 1,54 73L54,73A3.75,3.75 0,0 1,50.25 69.25L50.25,38.75A3.75,3.75 0,0 1,54 35z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="73"
+                android:startX="54"
+                android:startY="35"
+                android:type="linear">
+                <item
+                    android:color="#FFFFFFFF"
+                    android:offset="0" />
+                <item
+                    android:color="#FFFF6B5B"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FFFF6B5B"
+        android:pathData="M65.5,40L65.5,40A3.5,3.5 0,0 1,69 43.5L69,64.5A3.5,3.5 0,0 1,65.5 68L65.5,68A3.5,3.5 0,0 1,62 64.5L62,43.5A3.5,3.5 0,0 1,65.5 40z" />
+</vector>

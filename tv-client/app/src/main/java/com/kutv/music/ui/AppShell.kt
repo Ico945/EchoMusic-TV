@@ -1,11 +1,13 @@
 package com.kutv.music.ui
 
+import android.view.KeyEvent as RemoteKey
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.unit.dp
 import com.kutv.music.core.model.Track
 import com.kutv.music.ui.components.TvBannerToast
@@ -36,6 +38,7 @@ internal fun AppShell(
     accountOpen: Boolean = false,
     toastMessage: String? = null,
     toastIsError: Boolean = false,
+    onOpenPlayerFromShortcut: () -> Unit = onOpenPlayer,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val showMini = nowPlaying != null && destination != TopDestination.NOW_PLAYING && !loginVisible
@@ -51,7 +54,28 @@ internal fun AppShell(
         LocalAlbumAccent provides palette.first(),
         LocalPlaybackHighlight provides playbackHighlight,
     ) {
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { keyEvent ->
+                    val native = keyEvent.nativeKeyEvent
+                    val isShortcut = native.keyCode in setOf(
+                        RemoteKey.KEYCODE_MENU,
+                        RemoteKey.KEYCODE_INFO,
+                        RemoteKey.KEYCODE_CAPTIONS,
+                    )
+                    if (nowPlaying != null && !loginVisible &&
+                        native.action == RemoteKey.ACTION_DOWN &&
+                        native.repeatCount == 0 &&
+                        isShortcut
+                    ) {
+                        onOpenPlayerFromShortcut()
+                        true
+                    } else {
+                        false
+                    }
+                },
+        ) {
             AmbientBackground(palette)
             // 统一安全区与底部 MiniPlayer 避让空间
             Box(
@@ -87,6 +111,9 @@ internal fun AppShell(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(horizontal = TvSpace.XXL, vertical = 6.dp),
+                    nowPlaying = nowPlaying,
+                    isPlaying = isPlaying,
+                    onOpenPlayer = onOpenPlayerFromShortcut,
                 )
             }
             if (showMini) {

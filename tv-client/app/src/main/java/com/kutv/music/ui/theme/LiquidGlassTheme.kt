@@ -31,38 +31,38 @@ enum class Appearance(val label: String) { DARK("深色"), LIGHT("浅色"), SYST
 data class GlassColors(val dark: Boolean) {
     val base = Color(if (dark) TvDesignTokens.BG_DEEP else TvDesignTokens.LIGHT_BASE)
     val ink = if (dark) Color.White.copy(alpha = 0.96f) else Color(TvDesignTokens.LIGHT_INK)
-    val secondary = if (dark) Color.White.copy(alpha = 0.66f) else Color(TvDesignTokens.LIGHT_INK).copy(alpha = 0.64f)
-    val tertiary = if (dark) Color.White.copy(alpha = 0.42f) else Color(TvDesignTokens.LIGHT_INK).copy(alpha = 0.42f)
+    val secondary = if (dark) Color.White.copy(alpha = 0.66f) else Color(0xFF47433E)
+    val tertiary = if (dark) Color.White.copy(alpha = 0.42f) else Color(0xFF67615A)
 
-    /** 全局品牌点缀色：深色声学珊瑚红 / 浅色高对比深珊瑚红 */
-    val accent = Color(if (dark) 0xFFFF6B5B else 0xFFC83E35)
-    val accentSoft = accent.copy(alpha = if (dark) 0.16f else 0.11f)
-    val onAccent = Color.White
+    /** 全局品牌点缀色：深色声学珊瑚红 / 浅色高对比赤陶红 */
+    val accent = Color(if (dark) 0xFFFF6B5B else 0xFFC43B31)
+    val accentSoft = accent.copy(alpha = if (dark) 0.16f else 0.13f)
+    val onAccent = if (dark) Color.White else Color(0xFFFFFBF8)
 
     /** 语义状态色 */
-    val danger = Color(if (dark) 0xFFFF5252 else 0xFFD70015)
-    val dangerSoft = danger.copy(alpha = if (dark) 0.16f else 0.10f)
-    val success = Color(if (dark) 0xFF34D399 else 0xFF1D8F52)
+    val danger = Color(if (dark) 0xFFFF5252 else 0xFFB91C1C)
+    val dangerSoft = danger.copy(alpha = if (dark) 0.16f else 0.12f)
+    val success = Color(if (dark) 0xFF34D399 else 0xFF157A46)
 
-    /** 分层表面：静默低噪 / 抬升分组 / 聚焦高亮 */
-    val surfaceQuiet = if (dark) Color.White.copy(alpha = 0.055f) else Color(0xFF0F172A).copy(alpha = 0.045f)
-    val surfaceRaised = if (dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.82f)
-    val surfaceFocused = if (dark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.98f)
-    val hairline = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
-    val scrim = if (dark) Color(0xCC06070B) else Color(0x88141824)
+    /** 分层表面：静默低噪 / 抬升分组 / 聚焦高亮（浅色采用暖纸雾灰，降低电视大屏眩光） */
+    val surfaceQuiet = if (dark) Color.White.copy(alpha = 0.055f) else Color(0xFF1F1C18).copy(alpha = 0.065f)
+    val surfaceRaised = if (dark) Color.White.copy(alpha = 0.10f) else Color(0xFFEDE9E0)
+    val surfaceFocused = if (dark) Color.White.copy(alpha = 0.11f) else Color(0xFFFFFEFC)
+    val hairline = if (dark) Color.White.copy(alpha = 0.10f) else Color(0xFF1F1C18).copy(alpha = 0.14f)
+    val scrim = if (dark) Color(0xCC06070B) else Color(0x99161412)
 
     /** 全屏播放页等富色背景下主按钮的高对比纯净色 */
-    val pureControlBg = if (dark) Color(0xFFF8F9FA) else Color(0xFF1D1D1F)
-    val pureControlInk = if (dark) Color(0xFF0D0F14) else Color.White
+    val pureControlBg = if (dark) Color(0xFFF8F9FA) else Color(0xFF1B1917)
+    val pureControlInk = if (dark) Color(0xFF0D0F14) else Color(0xFFFAF8F4)
 
     /** 浮层液态玻璃（TopNav / MiniPlayer / Dialog / Toast 专用，纯渐变+细描边，禁用实时模糊） */
-    val ring = if (dark) Color.White.copy(alpha = 0.90f) else Color(0xFF1D1D1F).copy(alpha = 0.85f)
-    val solid = if (dark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.94f)
-    val shadow = Color(if (dark) 0xFF040508 else 0xFF1E293B)
-    val top = if (dark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.86f)
-    val bottom = if (dark) Color(0xAA161A24) else Color(0xD8E4EAF2)
-    val edge = if (dark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.95f)
-    val edgeEnd = if (dark) Color.White.copy(alpha = 0.06f) else Color(0x38496383)
+    val ring = if (dark) Color.White.copy(alpha = 0.90f) else Color(0xFFC94B3E)
+    val solid = if (dark) Color.White.copy(alpha = 0.16f) else Color(0xF5F6F3EE)
+    val shadow = Color(if (dark) 0xFF040508 else 0x525E5347)
+    val top = if (dark) Color.White.copy(alpha = 0.12f) else Color(0xF0F4F1EB)
+    val bottom = if (dark) Color(0xAA161A24) else Color(0xE8EAE5DC)
+    val edge = if (dark) Color.White.copy(alpha = 0.24f) else Color(0x99FFFFFF)
+    val edgeEnd = if (dark) Color.White.copy(alpha = 0.06f) else Color(0x3828231D)
 }
 
 @Immutable
@@ -173,7 +173,7 @@ internal fun AmbientBackground(target: List<Color>) {
     Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         drawRect(colors.base)
         // 克制透明度，呈现静谧呼吸光感，避免过曝影响文字可读性（零 Blur）
-        val opacity = if (colors.dark) 0.25f else 0.14f
+        val opacity = if (colors.dark) 0.25f else 0.09f
         fun bloom(color: Color, x: Float, y: Float, radius: Float) {
             drawRect(
                 Brush.radialGradient(

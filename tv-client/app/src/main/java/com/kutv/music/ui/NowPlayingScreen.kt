@@ -31,7 +31,11 @@ import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun FullscreenLayer(back: () -> Unit, body: @Composable () -> Unit) {
+internal fun FullscreenLayer(
+    back: () -> Unit,
+    keepScreenOn: Boolean = false,
+    body: @Composable () -> Unit,
+) {
     Dialog(
         onDismissRequest = back,
         properties = DialogProperties(
@@ -40,7 +44,21 @@ internal fun FullscreenLayer(back: () -> Unit, body: @Composable () -> Unit) {
             decorFitsSystemWindows = false,
         ),
     ) {
-        val window = (androidx.compose.ui.platform.LocalView.current.parent as? DialogWindowProvider)?.window
+        val view = androidx.compose.ui.platform.LocalView.current
+        val window = (view.parent as? DialogWindowProvider)?.window
+        DisposableEffect(view, window, keepScreenOn) {
+            val previousKeepScreenOn = view.keepScreenOn
+            if (keepScreenOn) {
+                view.keepScreenOn = true
+                window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            onDispose {
+                if (keepScreenOn) {
+                    view.keepScreenOn = previousKeepScreenOn
+                    window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
         SideEffect {
             window?.setDimAmount(0f)
             window?.let {
@@ -137,7 +155,7 @@ internal fun NowPlayingScreen(
         }
     }
 
-    FullscreenLayer(back) {
+    FullscreenLayer(back, keepScreenOn = true) {
         LaunchedEffect(hidden, queue, suspended) {
             if (!suspended && !queue) {
                 withFrameNanos { }
@@ -161,6 +179,16 @@ internal fun NowPlayingScreen(
                         wake()
                         return@onPreviewKeyEvent true
                     }
+                    if (native.repeatCount == 0 && native.keyCode in setOf(
+                            RemoteKey.KEYCODE_MENU,
+                            RemoteKey.KEYCODE_INFO,
+                            RemoteKey.KEYCODE_CAPTIONS,
+                        )
+                    ) {
+                        swallowed = native.keyCode
+                        back()
+                        return@onPreviewKeyEvent true
+                    }
                     epoch++
                 }
                 media(native)
@@ -175,6 +203,15 @@ internal fun NowPlayingScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 左侧唱片舞台与播控区
+                val immersion by animateFloatAsState(
+                    targetValue = if (hidden) 1f else 0f,
+                    animationSpec = tween(380, easing = FastOutSlowInEasing),
+                    label = "player-immersion",
+                )
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val stageShiftPx = with(density) { (77.dp * immersion).toPx() }
+                val controlsShiftPx = with(density) { (18.dp * immersion).toPx() }
+
                 Column(
                     Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -185,50 +222,62 @@ internal fun NowPlayingScreen(
                         animationSpec = tween(220, easing = FastOutSlowInEasing),
                         label = "cover-scale",
                     )
-                    BoxWithConstraints(
-                        Modifier.weight(1f).fillMaxWidth(),
-                        contentAlignment = Alignment.BottomCenter,
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                translationY = stageShiftPx
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
                     ) {
-                        Box(
-                            Modifier
-                                .size(minOf(maxWidth, maxHeight, 266.dp))
-                                .graphicsLayer {
-                                    scaleX = coverScale
-                                    scaleY = coverScale
-                                }
-                                .clip(heroShape)
-                                .background(glass.surfaceRaised)
+                        BoxWithConstraints(
+                            Modifier.weight(1f).fillMaxWidth(),
+                            contentAlignment = Alignment.BottomCenter,
                         ) {
-                            AsyncArtwork(
-                                url = track.artworkUri,
-                                modifier = Modifier.fillMaxSize(),
-                                fallbackUrl = fallbackArtworkUri,
+                            val totalCoverScale = coverScale * (1f + 0.06f * immersion)
+                            Box(
+                                Modifier
+                                    .size(minOf(maxWidth, maxHeight, 266.dp))
+                                    .graphicsLayer {
+                                        scaleX = totalCoverScale
+                                        scaleY = totalCoverScale
+                                    }
+                                    .clip(heroShape)
+                                    .background(glass.surfaceRaised)
+                            ) {
+                                AsyncArtwork(
+                                    url = track.artworkUri,
+                                    modifier = Modifier.fillMaxSize(),
+                                    fallbackUrl = fallbackArtworkUri,
+                                )
+                            }
+                        }
+
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(TvSpace.XXS),
+                        ) {
+                            Text(
+                                text = track.displayTitle(),
+                                color = glass.ink,
+                                fontSize = 25.sp,
+                                lineHeight = 31.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = track.artists.joinToString(" · "),
+                                color = glass.secondary,
+                                fontSize = TvType.Title,
+                                lineHeight = TvType.TitleLine,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                    }
-
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(TvSpace.XXS),
-                    ) {
-                        Text(
-                            text = track.displayTitle(),
-                            color = glass.ink,
-                            fontSize = 25.sp,
-                            lineHeight = 31.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = track.artists.joinToString(" · "),
-                            color = glass.secondary,
-                            fontSize = TvType.Title,
-                            lineHeight = TvType.TitleLine,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
 
                     val opacity by animateFloatAsState(
@@ -239,7 +288,10 @@ internal fun NowPlayingScreen(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .graphicsLayer { alpha = opacity }
+                            .graphicsLayer {
+                                alpha = opacity
+                                translationY = controlsShiftPx
+                            }
                             .focusProperties { canFocus = !hidden },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
@@ -402,7 +454,6 @@ internal fun NowPlayingScreen(
                                     ) {
                                         restoreTarget = last
                                         actions.favorite(track)
-                                        showPlayerToast(if (liked) "已取消红心收藏" else "已添加到红心收藏")
                                     }
                                     if (!track.mvId.isNullOrBlank()) {
                                         ActionIcon(
@@ -425,7 +476,7 @@ internal fun NowPlayingScreen(
                                 ) { queue = !queue }
                             }
                         } else {
-                            Spacer(Modifier.height(148.dp))
+                            Spacer(Modifier.height(154.dp))
                         }
                     }
                 }
@@ -464,7 +515,10 @@ internal fun NowPlayingScreen(
                             ) {
                                 itemsIndexed(player.queue) { index, t ->
                                     val current = index == player.queueIndex.coerceAtLeast(0)
-                                    if (current) LaunchedEffect(Unit) { entry.requestFocus() }
+                                    if (current) LaunchedEffect(Unit) {
+                                        withFrameNanos { }
+                                        entry.requestFocus()
+                                    }
                                     TrackRow(
                                         index = index,
                                         track = t,
@@ -544,10 +598,18 @@ private fun LyricPane(lines: List<TimedLyricLine>, position: Long) {
                         1 -> 0.86f
                         else -> 0.78f
                     }
-                    val targetAlpha = when (distance) {
-                        0 -> 1.0f
-                        1 -> 0.56f
-                        else -> 0.28f
+                    val targetAlpha = if (glass.dark) {
+                        when (distance) {
+                            0 -> 1.0f
+                            1 -> 0.56f
+                            else -> 0.28f
+                        }
+                    } else {
+                        when (distance) {
+                            0 -> 1.0f
+                            1 -> 0.74f
+                            else -> 0.48f
+                        }
                     }
                     val scale by animateFloatAsState(
                         targetValue = targetScale,

@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class BrowseFeeds(
     val home: HomeContent? = null,
@@ -61,6 +62,7 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
     val dataConnection = data.asStateFlow()
 
     private var started = false
+    private var authRestoreReady = CompletableDeferred<Unit>()
 
     fun start() {
         if (started) return
@@ -74,12 +76,15 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun initializeData() {
         data.value = DataConnection.STARTING
+        authRestoreReady = CompletableDeferred()
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { AppGraph.initialize(getApplication()) }
             } catch (e: CancellationException) {
+                authRestoreReady.complete(Unit)
                 throw e
             } catch (_: Exception) {
+                authRestoreReady.complete(Unit)
                 data.value = DataConnection.FAILED
                 return@launch
             }
@@ -91,6 +96,8 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
                 throw e
             } catch (_: Exception) {
                 feedback.value = "账号状态暂时无法更新"
+            } finally {
+                authRestoreReady.complete(Unit)
             }
         }
     }
@@ -119,9 +126,18 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
         }, ContextCompat.getMainExecutor(context))
     }
 
-    fun command(action: suspend PlaybackControllerFacade.() -> Boolean) {
+    fun command(action: suspend PlaybackControllerFacade.() -> Boolean) =
+        dispatchCommand(awaitAuth = false, action = action)
+
+    private fun dispatchCommand(
+        awaitAuth: Boolean,
+        action: suspend PlaybackControllerFacade.() -> Boolean,
+    ) {
         if (data.value != DataConnection.READY) return
         viewModelScope.launch {
+            if (awaitAuth && started) {
+                withTimeoutOrNull(2_500L) { authRestoreReady.await() }
+            }
             connect()
             val facade = ready.await()
             if (facade == null) feedback.value = "播放服务连接失败，请重试" else facade.action()
@@ -133,13 +149,15 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
 
     fun play(track: Track, tracks: List<Track>) {
         radioJob?.cancel()
-        command { playSelection(track, tracks) { openPlayer.trySend(Unit) } }
+        val needsAuth = track.source is PlaybackSource.Kugou
+        dispatchCommand(awaitAuth = needsAuth) { playSelection(track, tracks) { openPlayer.trySend(Unit) } }
     }
 
     fun playAll(tracks: List<Track>) {
         if (tracks.isEmpty()) return
         radioJob?.cancel()
-        command { playQueue(tracks.map(Track::id), 0) }
+        val needsAuth = tracks.any { it.source is PlaybackSource.Kugou }
+        dispatchCommand(awaitAuth = needsAuth) { playQueue(tracks.map(Track::id), 0) }
     }
 
     private val feed = MutableStateFlow(BrowseFeeds())
@@ -178,6 +196,7 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
     fun playStation(station: RadioStation) {
         radioJob?.cancel()
         radioJob = viewModelScope.launch {
+            if (started) withTimeoutOrNull(2_500L) { authRestoreReady.await() }
             val tracks = withContext(Dispatchers.IO) { content.stationTracks(station) }.getOrNull().orEmpty()
             if (tracks.isEmpty()) notifyUser("电台暂时不可用，请稍后再试")
             else command { playQueue(tracks.map(Track::id).distinct(), 0) }

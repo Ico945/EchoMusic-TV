@@ -50,11 +50,29 @@ class KugouDirectApi(
     private val deviceProvider: (() -> KugouDeviceIdentity)? = null,
     private val ensureDeviceRegistered: (suspend () -> Unit)? = null,
     private val homeShelfTimeoutMs: Long = 8_000L,
+    private val sessionManager: KugouSessionManager? = null,
 ) : KugouContentGateway, KugouPlaybackGateway {
     init {
         require(homeShelfTimeoutMs in 1..8_000L)
     }
     private val bindings = linkedMapOf<String, Track>()
+
+    private suspend fun <T> withSessionRecovery(block: suspend (KugouCredentials) -> T): T {
+        val initial = credentialProvider() ?: throw DirectLoginRequiredException()
+        return try {
+            block(initial)
+        } catch (failure: KugouNetworkException) {
+            val sessions = sessionManager
+            if (failure.kind != KugouNetworkErrorKind.SESSION_EXPIRED || sessions == null) throw failure
+            val refreshed = sessions.recover(initial)
+            try {
+                block(refreshed)
+            } catch (retry: KugouNetworkException) {
+                if (retry.kind == KugouNetworkErrorKind.SESSION_EXPIRED) sessions.expireIfCurrent(refreshed)
+                throw retry
+            }
+        }
+    }
 
     override suspend fun home(): KugouHomeFeed = coroutineScope {
         // Public browse endpoints accept the existing identity even without dfid.
@@ -72,19 +90,41 @@ class KugouDirectApi(
         val newSongsTask = async { shelf { newReleases() } }
         val dailyTask = async {
             shelf {
-                val response = executor.execute(
-                    KugouRequest(
-                        method = "POST",
-                        baseUrl = GATEWAY,
-                        path = "/everyday_song_recommend",
-                        query = mapOf("platform" to "ios"),
-                        headers = mapOf("x-router" to "everydayrec.service.kugou.com"),
-                        // Must match Echo: no JSON body, including in the signature.
-                        body = null,
-                        includeCredentials = credentialProvider() != null,
-                    ),
-                )
-                remember(KugouTrackMapper.extractTracks(response.body))
+                if (credentialProvider() != null) {
+                    withSessionRecovery { credentials ->
+                        val response = executor.execute(
+                            KugouRequest(
+                                method = "POST",
+                                baseUrl = GATEWAY,
+                                path = "/everyday_song_recommend",
+                                query = mapOf(
+                                    "platform" to "ios",
+                                    "userid" to credentials.userId,
+                                    "token" to credentials.token,
+                                ),
+                                headers = mapOf("x-router" to "everydayrec.service.kugou.com"),
+                                // Must match Echo: no JSON body, including in the signature.
+                                body = null,
+                                includeCredentials = true,
+                            ),
+                        )
+                        remember(KugouTrackMapper.extractTracks(response.body))
+                    }
+                } else {
+                    val response = executor.execute(
+                        KugouRequest(
+                            method = "POST",
+                            baseUrl = GATEWAY,
+                            path = "/everyday_song_recommend",
+                            query = mapOf("platform" to "ios"),
+                            headers = mapOf("x-router" to "everydayrec.service.kugou.com"),
+                            // Must match Echo: no JSON body, including in the signature.
+                            body = null,
+                            includeCredentials = false,
+                        ),
+                    )
+                    remember(KugouTrackMapper.extractTracks(response.body))
+                }
             }
         }
         val historyTask = async {
@@ -124,14 +164,17 @@ class KugouDirectApi(
         return remember(KugouTrackMapper.extractTracks(response.body))
     }
 
-    override suspend fun library(): List<Track> {
+    override suspend fun library(): List<Track> = withSessionRecovery { credentials ->
         ensureDeviceRegistered?.invoke()
-        val credentials = credentialProvider() ?: throw DirectLoginRequiredException()
         val response = executor.execute(
             KugouRequest(
                 method = "POST",
                 baseUrl = GATEWAY,
                 path = "/playhistory/v1/get_songs",
+                query = mapOf(
+                    "userid" to credentials.userId,
+                    "token" to credentials.token,
+                ),
                 body = JSONObject()
                     .put("token", credentials.token)
                     .put("userid", credentials.userId.toLongOrNull() ?: 0L)
@@ -140,7 +183,7 @@ class KugouDirectApi(
                 includeCredentials = true,
             ),
         )
-        return remember(KugouTrackMapper.extractTracks(response.body))
+        remember(KugouTrackMapper.extractTracks(response.body))
     }
 
     override suspend fun search(query: String): List<Track> {
@@ -229,14 +272,17 @@ class KugouDirectApi(
         return KugouLyrics.parseTimed(text)
     }
 
-    override suspend fun getPrivilege(hash: String): KugouPrivilege {
-        val credentials = credentialProvider() ?: throw DirectLoginRequiredException()
+    override suspend fun getPrivilege(hash: String): KugouPrivilege = withSessionRecovery { credentials ->
         ensureDeviceRegistered?.invoke()
         val response = executor.execute(
             KugouRequest(
                 method = "POST",
                 baseUrl = GATEWAY,
                 path = "/v2/get_res_privilege/lite",
+                query = mapOf(
+                    "userid" to credentials.userId,
+                    "token" to credentials.token,
+                ),
                 headers = mapOf("x-router" to "media.store.kugou.com", "content-type" to "application/json"),
                 body = JSONObject()
                     .put("appid", KugouSigner.APP_ID)
@@ -258,7 +304,7 @@ class KugouDirectApi(
         val item = arrays.asSequence().flatMap { array ->
             (0 until array.length()).asSequence().mapNotNull(array::optJSONObject)
         }.firstOrNull { it.optString("hash").ifBlank { it.optString("file_hash") }.equals(hash, true) }
-            ?: return KugouPrivilege(false, false, emptyList())
+            ?: return@withSessionRecovery KugouPrivilege(false, false, emptyList())
         val playable = when (val value = item.opt("playable") ?: item.opt("status") ?: item.opt("is_free")) {
             is Boolean -> value
             is Number -> value.toInt() != 0
@@ -284,7 +330,7 @@ class KugouDirectApi(
             }
         }
         val qualities = qualityHashes.keys.toList().ifEmpty { directQualities }
-        return KugouPrivilege(
+        KugouPrivilege(
             playable = playable,
             trial = item.optBoolean("trial") || item.optInt("trial_flag", 0) == 1,
             qualities = qualities,
@@ -292,8 +338,8 @@ class KugouDirectApi(
         )
     }
 
-    override suspend fun getSongUrl(hash: String, quality: String): KugouStream {
-        val credentials = credentialProvider() ?: throw DirectLoginRequiredException()
+    override suspend fun getSongUrl(hash: String, quality: String): KugouStream = withSessionRecovery { credentials ->
+        ensureDeviceRegistered?.invoke()
         val device = deviceProvider?.invoke() ?: throw KugouNetworkException(KugouNetworkErrorKind.DATA)
         val mid = KugouCrypto.deriveMid(device.mid)
         // KuGou signs the exact hash value sent to /v5/url.  The upstream
@@ -307,6 +353,8 @@ class KugouDirectApi(
                 baseUrl = GATEWAY,
                 path = "/v5/url",
                 query = linkedMapOf(
+                    "userid" to credentials.userId,
+                    "token" to credentials.token,
                     "album_id" to 0,
                     "area_code" to 1,
                     "hash" to normalizedHash,
@@ -337,7 +385,7 @@ class KugouDirectApi(
         )
         val url = KugouDomainPolicy.normalizeMediaUrl(extractStreamUrl(response.body))
             ?: throw KugouNetworkException(KugouNetworkErrorKind.DATA)
-        return KugouStream(
+        KugouStream(
             url = url,
             mimeType = if (quality == "flac" || quality == "hires") "audio/flac" else "audio/mpeg",
             quality = quality,

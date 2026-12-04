@@ -11,6 +11,7 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -19,6 +20,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.kutv.music.R
+import com.kutv.music.core.model.Track
+import com.kutv.music.ui.components.EqualizerBars
 import com.kutv.music.ui.theme.*
 
 @Composable
@@ -30,6 +33,9 @@ internal fun TopNav(
     navigate: (TopDestination) -> Unit,
     account: () -> Unit,
     modifier: Modifier = Modifier,
+    nowPlaying: Track? = null,
+    isPlaying: Boolean = false,
+    onOpenPlayer: () -> Unit = {},
 ) {
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
@@ -180,6 +186,33 @@ internal fun TopNav(
                 selected = !accountOpen && page == TopDestination.SETTINGS,
                 onClick = { navigate(TopDestination.SETTINGS) },
             )
+            if (nowPlaying != null) {
+                GlassAction(
+                    onClick = onOpenPlayer,
+                    modifier = Modifier
+                        .height(38.dp)
+                        .semantics { contentDescription = "打开全屏播放" }
+                        .testTag("top-nav-now-playing"),
+                    surfaceStyle = SurfaceStyle.GLASS,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = TvSpace.SM),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        EqualizerBars(
+                            active = isPlaying,
+                            color = glass.accent,
+                        )
+                        Text(
+                            text = "播放中",
+                            color = glass.ink,
+                            fontSize = TvType.Body,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
         }
     }
 }

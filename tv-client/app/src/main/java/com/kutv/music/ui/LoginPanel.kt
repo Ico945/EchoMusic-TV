@@ -158,7 +158,7 @@ private fun QrContent(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "打开手机「酷狗概念版」App 扫一扫右侧二维码完成授权",
+                text = "打开手机「酷狗概念版」App 扫一扫左侧二维码完成授权",
                 color = glass.secondary,
                 fontSize = 15.sp,
                 lineHeight = 21.sp,

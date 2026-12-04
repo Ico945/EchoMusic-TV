@@ -176,4 +176,56 @@ class KugouDirectApiPlaybackTest {
             request.query["key"],
         )
     }
+
+    @Test
+    fun `getPrivilege and getSongUrl recover expired session once via sessionManager`() = runBlocking {
+        val old = KugouCredentials("42", "old-token")
+        val fresh = old.copy(token = "fresh-token")
+        val store = MemoryKugouCredentialStore().apply { save(old, KugouAccount("42", "fixture")) }
+        var refreshes = 0
+        val sessions = KugouSessionManager(object : KugouAuthGateway {
+            override suspend fun refresh(credentials: KugouCredentials): KugouCredentials {
+                assertEquals(old, credentials)
+                refreshes++
+                return fresh
+            }
+            override suspend fun createQr() = error("unused")
+            override suspend fun pollQr(key: String) = error("unused")
+            override suspend fun getAccount(credentials: KugouCredentials) = error("unused")
+        }, store)
+        val device = KugouDeviceIdentity("a".repeat(32), "b".repeat(32), "uuid", "dfid")
+        val http = KugouHttpClient(
+            deviceProvider = { device },
+            credentialProvider = store::loadCredentials,
+            transport = KugouTransport { raw ->
+                val uri = java.net.URI(raw.url)
+                val token = uri.query.split("&").firstOrNull { it.startsWith("token=") }?.substringAfter("token=")
+                when {
+                    raw.url.contains("/v2/get_res_privilege/lite") && token == old.token ->
+                        KugouRawResponse(200, """{"status":0,"error_code":20017}""")
+                    raw.url.contains("/v2/get_res_privilege/lite") ->
+                        KugouRawResponse(200, """{"status":1,"error_code":0,"data":[{"hash":"BASE","status":1,"relate_goods":[{"hash":"H128","quality":"128"}]}]}""")
+                    raw.url.contains("/v5/url") -> {
+                        assertEquals(fresh.token, token)
+                        KugouRawResponse(200, """{"status":1,"error_code":0,"data":{"url":"https://webfs.kugou.com/recovered.mp3"}}""")
+                    }
+                    else -> error("unexpected url: ${raw.url}")
+                }
+            },
+        )
+        val api = KugouDirectApi(
+            executor = http,
+            credentialProvider = store::loadCredentials,
+            deviceProvider = { device },
+            sessionManager = sessions,
+        )
+
+        val privilege = api.getPrivilege("BASE")
+        val stream = api.getSongUrl("H128", "128")
+
+        assertTrue(privilege.playable)
+        assertEquals(1, refreshes)
+        assertEquals(fresh, store.loadCredentials())
+        assertEquals("https://webfs.kugou.com/recovered.mp3", stream.url)
+    }
 }
