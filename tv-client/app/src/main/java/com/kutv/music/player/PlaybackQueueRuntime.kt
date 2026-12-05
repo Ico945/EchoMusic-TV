@@ -79,6 +79,10 @@ object PlaybackQueueRuntime {
         active?.takeIf { allowsMusicPlayback() }?.enqueueNext(track)
 
     @Synchronized
+    fun appendQueue(tracks: List<QueueTrack>, anchorTrackId: String): Deferred<Boolean>? =
+        active?.takeIf { allowsMusicPlayback() }?.appendQueue(tracks, anchorTrackId)
+
+    @Synchronized
     fun currentSnapshot(): PlaybackQueueSnapshot = active?.snapshot?.value ?: _snapshot.value
 
     @Synchronized

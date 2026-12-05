@@ -122,6 +122,35 @@ class KugouDirectPlaybackResolverTest {
         assertTrue(api.requestedQualities.isEmpty())
     }
 
+    @Test
+    fun `transient network error retries once and succeeds`() = runBlocking {
+        var privilegeCalls = 0
+        var urlCalls = 0
+        val gateway = object : KugouPlaybackGateway {
+            override suspend fun getPrivilege(hash: String): KugouPrivilege {
+                privilegeCalls++
+                if (privilegeCalls == 1) {
+                    throw com.kutv.music.direct.KugouNetworkException(com.kutv.music.direct.KugouNetworkErrorKind.NETWORK)
+                }
+                return KugouPrivilege(true, false, listOf("128"))
+            }
+
+            override suspend fun getSongUrl(hash: String, quality: String): KugouStream {
+                urlCalls++
+                if (urlCalls == 1) {
+                    throw com.kutv.music.direct.KugouNetworkException(com.kutv.music.direct.KugouNetworkErrorKind.TIMEOUT)
+                }
+                return KugouStream("https://webfs.kugou.com/retried.mp3", "audio/mpeg", quality)
+            }
+        }
+
+        val resolved = KugouDirectPlaybackResolver(gateway).resolve(remoteTrack("128"))
+
+        assertEquals(2, privilegeCalls)
+        assertEquals(2, urlCalls)
+        assertEquals("https://webfs.kugou.com/retried.mp3", resolved.streamUrl)
+    }
+
     private fun remoteTrack(preferred: String) = QueueTrack(
         id = "track-1",
         title = "Track",

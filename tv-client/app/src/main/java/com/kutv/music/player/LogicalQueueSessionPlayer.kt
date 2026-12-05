@@ -3,6 +3,7 @@ package com.kutv.music.player
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.ForwardingSimpleBasePlayer
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.Futures
@@ -53,8 +54,19 @@ class LogicalQueueSessionPlayer(
                     scope.launch {
                         yield()
                         if (raw.playbackState == Player.STATE_ENDED && raw.playWhenReady && allowsPlayback()) {
-                            coordinator.requestNext().await()
+                            coordinator.advanceOnTrackEnded().await()
                         }
+                    }
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (releasedState != null || !raw.playWhenReady || !allowsPlayback()) return
+                val failedTrackId = raw.currentMediaItem?.mediaId
+                scope.launch {
+                    yield()
+                    if (releasedState == null && raw.playerError != null && raw.playWhenReady && allowsPlayback()) {
+                        coordinator.recoverFromPlaybackError(failedTrackId).await()
                     }
                 }
             }

@@ -205,20 +205,20 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                 DataConnection.STARTING -> LoadingContent()
                 DataConnection.FAILED -> RepositoryErrorContent("本机音乐服务初始化失败", model::retryData)
                 DataConnection.READY -> key(account?.account?.userId) {
-                    val playTrack: (Track, List<Track>) -> Unit = { track, queueTracks ->
+                    val playTrack: (Track, List<Track>, TrackPageContinuation?) -> Unit = { track, queueTracks, continuation ->
                         if (account == null && track.source is PlaybackSource.Kugou) {
                             model.notifyUser("请先登录酷狗账号后播放")
                             openLogin()
                         } else {
-                            model.play(track, queueTracks)
+                            model.play(track, queueTracks, continuation)
                         }
                     }
-                    val playQueue: (List<Track>) -> Unit = { queueTracks ->
+                    val playQueue: (List<Track>, TrackPageContinuation?) -> Unit = { queueTracks, continuation ->
                         if (account == null && queueTracks.any { it.source is PlaybackSource.Kugou }) {
                             model.notifyUser("请先登录酷狗账号后播放")
                             openLogin()
                         } else {
-                            model.playAll(queueTracks)
+                            model.playAll(queueTracks, continuation)
                         }
                     }
                     when (destination) {
@@ -236,7 +236,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                         }
                         TopDestination.LIBRARY -> LibraryScreen(model, account?.account, openLogin)
                         TopDestination.SEARCH -> RepositorySearchScreen(model.music, model.content, playTrack)
-                        TopDestination.SETTINGS -> QualitySettings(model.settings)
+                        TopDestination.SETTINGS -> QualitySettings(model.settings, model::notifyUser)
                         TopDestination.NOW_PLAYING -> Unit
                     }
                 }
@@ -316,11 +316,25 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
 }
 
 @Composable
-private fun QualitySettings(settings: TvSettingsRepository) {
-    var quality by remember { mutableStateOf(settings.get().defaultQuality) }
+private fun QualitySettings(
+    settings: TvSettingsRepository,
+    onNotify: (String) -> Unit,
+) {
+    val currentSettings by settings.state.collectAsStateWithLifecycle()
+    val quality = currentSettings.defaultQuality
     val appearance = LocalAppearance.current
     val setAppearance = LocalSetAppearance.current
+    val fontScale = LocalFontScale.current
+    val setFontScale = LocalSetFontScale.current
     val cardShape = RoundedCornerShape(TvRadius.LG)
+    val qualityOptions = remember {
+        listOf(
+            "128" to "标准 128k",
+            "320" to "高品 320k",
+            "flac" to "无损 FLAC",
+        )
+    }
+    val currentQualityLabel = qualityOptions.firstOrNull { it.first == quality }?.second ?: "标准 128k"
 
     LazyColumn(
         Modifier.fillMaxSize().fadingListEdges(),
@@ -354,7 +368,7 @@ private fun QualitySettings(settings: TvSettingsRepository) {
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "选择适合客厅光线环境的深浅视觉风格",
+                        text = "选择适合客厅光线环境的深浅视觉风格（当前：${appearance.label}）",
                         color = glass.secondary,
                         fontSize = TvType.Body,
                         lineHeight = TvType.BodyLine,
@@ -364,11 +378,15 @@ private fun QualitySettings(settings: TvSettingsRepository) {
                     Appearance.entries.forEach { option ->
                         val isSelected = option == appearance
                         GlassButton(
-                            onClick = { setAppearance(option) },
+                            onClick = {
+                                setAppearance(option)
+                                onNotify("外观已切换为${option.label}")
+                            },
                             modifier = Modifier
                                 .contentEdges(first = true, entry = option == Appearance.DARK)
                                 .testTag("theme-${option.name}"),
                             selected = isSelected,
+                            emphasis = if (isSelected) ButtonEmphasis.PRIMARY else ButtonEmphasis.SECONDARY,
                         ) {
                             Text(
                                 text = option.label,
@@ -381,7 +399,53 @@ private fun QualitySettings(settings: TvSettingsRepository) {
             }
         }
 
-        // 分组 2：默认播放音质
+        // 分组 2：界面字体大小
+        item {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(glass.surfaceRaised, cardShape)
+                    .padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
+                verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
+                    Text(
+                        text = "字体大小",
+                        color = glass.ink,
+                        fontSize = TvType.SectionTitle,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "全局缩放界面文案与歌词字号，适配不同客厅观看距离（当前：${fontScale.label}）",
+                        color = glass.secondary,
+                        fontSize = TvType.Body,
+                        lineHeight = TvType.BodyLine,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
+                    FontScale.entries.forEach { option ->
+                        val isSelected = option == fontScale
+                        GlassButton(
+                            onClick = {
+                                setFontScale(option)
+                                onNotify("字体大小已设为${option.label}")
+                            },
+                            modifier = Modifier.testTag("font-${option.name}"),
+                            selected = isSelected,
+                            emphasis = if (isSelected) ButtonEmphasis.PRIMARY else ButtonEmphasis.SECONDARY,
+                        ) {
+                            Text(
+                                text = option.label,
+                                fontSize = TvType.Title,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 分组 3：默认播放音质
         item {
             Column(
                 Modifier
@@ -398,27 +462,26 @@ private fun QualitySettings(settings: TvSettingsRepository) {
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "高品与无损音质需酷狗账号权益及稳定网络环境",
+                        text = "高品与无损音质需酷狗账号权益及稳定网络环境（当前：$currentQualityLabel）",
                         color = glass.secondary,
                         fontSize = TvType.Body,
                         lineHeight = TvType.BodyLine,
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
-                    val options = listOf(
-                        "128" to "标准 128k",
-                        "320" to "高品 320k",
-                        "flac" to "无损 FLAC",
-                    )
-                    options.forEach { (id, label) ->
+                    qualityOptions.forEach { (id, label) ->
                         val isSelected = quality == id
                         GlassButton(
                             onClick = {
                                 settings.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, id)
-                                    .onSuccess { quality = it.defaultQuality }
+                                    .onSuccess { onNotify("默认音质已设为 $label") }
+                                    .onFailure { onNotify("音质设置保存失败，请重试") }
                             },
-                            modifier = Modifier.contentEdges(last = true),
+                            modifier = Modifier
+                                .contentEdges(last = true)
+                                .testTag("quality-$id"),
                             selected = isSelected,
+                            emphasis = if (isSelected) ButtonEmphasis.PRIMARY else ButtonEmphasis.SECONDARY,
                         ) {
                             Text(
                                 text = label,

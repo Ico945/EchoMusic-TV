@@ -128,7 +128,8 @@ internal fun TopNav(
                     GlassAction(
                         onClick = { navigate(item) },
                         modifier = Modifier
-                            .size(width = 80.dp, height = 36.dp)
+                            .widthIn(min = 80.dp)
+                            .height(36.dp)
                             .semantics { this.selected = selected }
                             .onFocusChanged {
                                 if (it.isFocused) hovered = item else if (hovered == item) hovered = null
@@ -143,6 +144,7 @@ internal fun TopNav(
                             color = if (selected) glass.ink else glass.secondary,
                             fontSize = TvType.Title,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 14.dp),
                         )
                         if (selected) {
                             Box(

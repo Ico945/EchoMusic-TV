@@ -46,8 +46,8 @@ internal fun BrowseDestination(
     page: TopDestination,
     feeds: BrowseFeeds,
     repo: TvContentRepository,
-    play: (Track, List<Track>) -> Unit,
-    playAll: (List<Track>) -> Unit,
+    play: (Track, List<Track>, TrackPageContinuation?) -> Unit,
+    playAll: (List<Track>, TrackPageContinuation?) -> Unit,
     tune: (RadioStation) -> Unit,
     retry: () -> Unit,
     current: Track?,
@@ -79,24 +79,27 @@ internal fun BrowseDestination(
         Detail.DAILY -> SongList(
             title = title,
             tracks = feeds.dailyTracks,
-            onPlayAll = { playAll(feeds.dailyTracks) },
-            play = play,
+            onPlayAll = { playAll(feeds.dailyTracks, null) },
+            play = { selected, list -> play(selected, list, null) },
             focusPlayAllFirst = true,
         )
         Detail.CHART, Detail.ARTIST -> key(id) {
-            PagedContent(
-                load = { cursor ->
-                    if (detail == Detail.CHART) repo.ranking(id, cursor)
-                    else repo.artistTracks(id.removePrefix("artist:"), cursor)
-                },
+            val loadPage: suspend (String?) -> Result<PagedResult<Track>> = { cursor ->
+                if (detail == Detail.CHART) repo.ranking(id, cursor)
+                else repo.artistTracks(id.removePrefix("artist:"), cursor)
+            }
+            PagedContentWithCursor(
+                load = loadPage,
                 id = Track::id,
-            ) { tracks, footer ->
+            ) { tracks, nextCursor, footer ->
+                val continuation = nextCursor?.let { TrackPageContinuation(it, loadPage) }
                 SongList(
                     title = title,
                     tracks = tracks,
                     footer = footer,
-                    onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks) }) else null,
-                    play = play,
+                    onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks, continuation) }) else null,
+                    hasMore = nextCursor != null,
+                    play = { selected, list -> play(selected, list, continuation) },
                     focusPlayAllFirst = false,
                 )
             }
@@ -104,19 +107,22 @@ internal fun BrowseDestination(
         Detail.PLAYLIST, Detail.ALBUM -> key(detail, id) {
             val isAlbum = detail == Detail.ALBUM
             val rawId = id.removePrefix(if (isAlbum) "album:" else "playlist:")
-            PagedContent(
-                load = { cursor ->
-                    if (isAlbum) repo.albumTracks(rawId, cursor)
-                    else repo.playlistTracks(rawId, cursor)
-                },
+            val loadPage: suspend (String?) -> Result<PagedResult<Track>> = { cursor ->
+                if (isAlbum) repo.albumTracks(rawId, cursor)
+                else repo.playlistTracks(rawId, cursor)
+            }
+            PagedContentWithCursor(
+                load = loadPage,
                 id = Track::id,
-            ) { tracks, footer ->
+            ) { tracks, nextCursor, footer ->
+                val continuation = nextCursor?.let { TrackPageContinuation(it, loadPage) }
                 SongList(
                     title = title,
                     tracks = tracks,
                     footer = footer,
-                    onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks) }) else null,
-                    play = play,
+                    onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks, continuation) }) else null,
+                    hasMore = nextCursor != null,
+                    play = { selected, list -> play(selected, list, continuation) },
                     focusPlayAllFirst = false,
                 )
             }
@@ -147,7 +153,7 @@ internal fun BrowseDestination(
                 )
             }
             if (page == TopDestination.HOME) {
-                HomeGallery(feeds, play, tune, select, anchor, retry, current) {
+                HomeGallery(feeds, { t, q -> play(t, q, null) }, tune, select, anchor, retry, current) {
                     open(Detail.DAILY, "daily", "每日精选", "daily-hero")
                 }
             } else {

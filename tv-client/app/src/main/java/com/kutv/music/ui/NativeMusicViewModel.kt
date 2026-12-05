@@ -10,6 +10,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.kutv.music.AppGraph
 import com.kutv.music.application.playback.PlaybackControllerFacade
+import com.kutv.music.application.playback.toQueueTrack
 import com.kutv.music.core.model.*
 import kotlinx.coroutines.sync.withLock
 import com.kutv.music.player.MusicService
@@ -17,6 +18,7 @@ import com.kutv.music.player.PlaybackQueueRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -40,6 +42,11 @@ internal data class BrowseFeeds(
     val heroPlaylist = playlists.firstOrNull()?.takeIf { dailyTracks.isNotEmpty() }
     val shelfPlaylists = if (heroPlaylist == null) playlists else playlists.drop(1)
 }
+
+internal data class TrackPageContinuation(
+    val nextCursor: String?,
+    val loadPage: suspend (String) -> Result<PagedResult<Track>>,
+)
 
 enum class DataConnection { STARTING, READY, FAILED }
 
@@ -131,33 +138,77 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun dispatchCommand(
         awaitAuth: Boolean,
+        onSuccess: suspend () -> Unit = {},
         action: suspend PlaybackControllerFacade.() -> Boolean,
     ) {
         if (data.value != DataConnection.READY) return
         viewModelScope.launch {
             if (awaitAuth && started) {
-                withTimeoutOrNull(2_500L) { authRestoreReady.await() }
+                withTimeoutOrNull(AUTH_RESTORE_WAIT_MS) { authRestoreReady.await() }
             }
             connect()
             val facade = ready.await()
-            if (facade == null) feedback.value = "播放服务连接失败，请重试" else facade.action()
+            if (facade == null) {
+                feedback.value = "播放服务连接失败，请重试"
+            } else if (facade.action()) {
+                onSuccess()
+            }
         }
     }
 
+    private var queueAppendJob: Job? = null
     private val openPlayer = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     val playerRequests = openPlayer.receiveAsFlow()
 
-    fun play(track: Track, tracks: List<Track>) {
+    internal fun play(track: Track, tracks: List<Track>, continuation: TrackPageContinuation? = null) {
         radioJob?.cancel()
+        queueAppendJob?.cancel()
         val needsAuth = track.source is PlaybackSource.Kugou
-        dispatchCommand(awaitAuth = needsAuth) { playSelection(track, tracks) { openPlayer.trySend(Unit) } }
+        dispatchCommand(
+            awaitAuth = needsAuth,
+            onSuccess = { scheduleQueueContinuation(track.id, tracks.size, continuation) },
+        ) { playSelection(track, tracks) { openPlayer.trySend(Unit) } }
     }
 
-    fun playAll(tracks: List<Track>) {
+    internal fun playAll(tracks: List<Track>, continuation: TrackPageContinuation? = null) {
         if (tracks.isEmpty()) return
         radioJob?.cancel()
+        queueAppendJob?.cancel()
         val needsAuth = tracks.any { it.source is PlaybackSource.Kugou }
-        dispatchCommand(awaitAuth = needsAuth) { playQueue(tracks.map(Track::id), 0) }
+        dispatchCommand(
+            awaitAuth = needsAuth,
+            onSuccess = { scheduleQueueContinuation(tracks.first().id, tracks.size, continuation) },
+        ) { playQueue(tracks.map(Track::id), 0) }
+    }
+
+    private fun scheduleQueueContinuation(
+        anchorTrackId: String,
+        initialCount: Int,
+        continuation: TrackPageContinuation?,
+    ) {
+        if (continuation?.nextCursor == null) return
+        queueAppendJob?.cancel()
+        queueAppendJob = viewModelScope.launch {
+            var cursor: String? = continuation.nextCursor
+            var fetchedPages = 0
+            var totalLoaded = initialCount
+            val seenCursors = mutableSetOf<String>()
+            while (cursor != null && fetchedPages < MAX_CONTINUATION_PAGES && totalLoaded < MAX_CONTINUATION_TRACKS) {
+                if (!seenCursors.add(cursor)) break
+                val page = withContext(Dispatchers.IO) { continuation.loadPage(cursor) }.getOrNull() ?: break
+                fetchedPages++
+                if (page.items.isNotEmpty()) {
+                    AppGraph.directApi.rememberTracks(page.items)
+                    val kept = PlaybackQueueRuntime.appendQueue(
+                        tracks = page.items.map(Track::toQueueTrack),
+                        anchorTrackId = anchorTrackId,
+                    )?.await() ?: false
+                    if (!kept) break
+                    totalLoaded += page.items.size
+                }
+                cursor = page.nextCursor
+            }
+        }
     }
 
     private val feed = MutableStateFlow(BrowseFeeds())
@@ -195,8 +246,9 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
     private var radioJob: kotlinx.coroutines.Job? = null
     fun playStation(station: RadioStation) {
         radioJob?.cancel()
+        queueAppendJob?.cancel()
         radioJob = viewModelScope.launch {
-            if (started) withTimeoutOrNull(2_500L) { authRestoreReady.await() }
+            if (started) withTimeoutOrNull(AUTH_RESTORE_WAIT_MS) { authRestoreReady.await() }
             val tracks = withContext(Dispatchers.IO) { content.stationTracks(station) }.getOrNull().orEmpty()
             if (tracks.isEmpty()) notifyUser("电台暂时不可用，请稍后再试")
             else command { playQueue(tracks.map(Track::id).distinct(), 0) }
@@ -204,6 +256,7 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun logout() {
+        queueAppendJob?.cancel()
         viewModelScope.launch {
             try {
                 auth.logout()
@@ -329,4 +382,10 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     override fun onCleared() { releaseConnection() }
+
+    private companion object {
+        const val AUTH_RESTORE_WAIT_MS = 6_000L
+        const val MAX_CONTINUATION_PAGES = 20
+        const val MAX_CONTINUATION_TRACKS = 500
+    }
 }

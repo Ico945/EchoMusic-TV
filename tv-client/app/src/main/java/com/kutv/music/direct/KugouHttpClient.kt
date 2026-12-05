@@ -123,7 +123,9 @@ class KugouHttpClient(
     override suspend fun execute(request: KugouRequest): KugouResponse {
         val raw = executeRaw(request)
         val json = parseJson(raw.body)
-        val businessCode = json?.optInt("error_code", 0) ?: 0
+        val businessCode = json?.let { body ->
+            body.optInt("error_code", 0).takeIf { it != 0 } ?: body.optInt("errcode", 0)
+        } ?: 0
         val searchAuthenticationRequired = businessCode == 152 &&
             request.headers["x-router"] == "complexsearch.kugou.com" &&
             request.path.matches(Regex("^/v[13]/search/(song|special|album|author|lyric|mv)$"))

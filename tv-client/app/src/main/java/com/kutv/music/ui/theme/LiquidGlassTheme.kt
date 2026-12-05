@@ -1,5 +1,6 @@
 package com.kutv.music.ui.theme
 
+import android.annotation.SuppressLint
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -12,6 +13,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.core.graphics.drawable.toBitmap
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
@@ -22,6 +25,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 enum class Appearance(val label: String) { DARK("深色"), LIGHT("浅色"), SYSTEM("跟随系统") }
+enum class FontScale(val label: String, val factor: Float) {
+    STANDARD("标准", 1.0f),
+    LARGE("偏大", 1.12f),
+    EXTRA_LARGE("超大", 1.24f),
+}
 
 /**
  * 分层材质语义色板（Acoustic Obsidian · Apple 原生极简质感）。
@@ -75,8 +83,11 @@ private val LocalColors = staticCompositionLocalOf { GlassColors(true) }
 val glass: GlassColors @Composable get() = LocalColors.current
 val LocalAppearance = compositionLocalOf { Appearance.DARK }
 val LocalSetAppearance = staticCompositionLocalOf<(Appearance) -> Unit> { {} }
+val LocalFontScale = compositionLocalOf { FontScale.STANDARD }
+val LocalSetFontScale = staticCompositionLocalOf<(FontScale) -> Unit> { {} }
 internal val LocalPlaybackHighlight = compositionLocalOf { PlaybackHighlight() }
 
+@SuppressLint("UseKtx")
 @Composable
 fun LiquidGlassTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -85,6 +96,15 @@ fun LiquidGlassTheme(content: @Composable () -> Unit) {
         mutableStateOf(
             Appearance.entries.find { it.name == prefs.getString("mode", null) } ?: Appearance.DARK
         )
+    }
+    var fontScale by remember {
+        mutableStateOf(
+            FontScale.entries.find { it.name == prefs.getString("fontScale", null) } ?: FontScale.STANDARD
+        )
+    }
+    val baseDensity = LocalDensity.current
+    val scaledDensity = remember(baseDensity, fontScale) {
+        Density(density = baseDensity.density, fontScale = baseDensity.fontScale * fontScale.factor)
     }
     val isDark = when (appearance) {
         Appearance.DARK -> true
@@ -101,8 +121,14 @@ fun LiquidGlassTheme(content: @Composable () -> Unit) {
         LocalAppearance provides appearance,
         LocalSetAppearance provides { choice ->
             appearance = choice
-            prefs.edit().putString("mode", choice.name).apply()
+            prefs.edit().putString("mode", choice.name).commit()
         },
+        LocalFontScale provides fontScale,
+        LocalSetFontScale provides { choice ->
+            fontScale = choice
+            prefs.edit().putString("fontScale", choice.name).commit()
+        },
+        LocalDensity provides scaledDensity,
     ) {
         MaterialTheme(colorScheme = scheme, content = content)
     }

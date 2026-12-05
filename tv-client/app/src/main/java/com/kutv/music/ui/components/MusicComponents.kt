@@ -238,7 +238,7 @@ fun TrackRow(
             surfaceStyle = if (current) SurfaceStyle.RAISED else SurfaceStyle.QUIET,
         ) {
             Row(
-                Modifier.fillMaxWidth().height(64.dp).padding(horizontal = TvSpace.MD),
+                Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = TvSpace.MD, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {

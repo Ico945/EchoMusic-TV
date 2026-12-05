@@ -288,6 +288,70 @@ class PlaybackQueueCoordinatorTest {
         assertEquals(emptyList<String>(), player.soughtIds)
     }
 
+    @Test
+    fun `appendQueue appends remaining playlist pages without interrupting active playback`() = runBlocking {
+        val resolver = FakeResolver()
+        val player = RecordingPlayer()
+        val coordinator = coordinator(resolver, player, this)
+
+        assertTrue(coordinator.submitAndPlay(listOf(track("a")), 0).await())
+        assertTrue(coordinator.appendQueue(listOf(track("a"), track("b"), track("c")), "a").await())
+        yieldUntil { player.appendedIds == listOf("b") }
+
+        assertEquals(listOf("a", "b", "c"), coordinator.snapshot.value.queue.map { it.id })
+        assertEquals(0, coordinator.snapshot.value.currentIndex)
+        assertEquals(listOf("a"), player.loadedIds)
+        assertEquals(emptyList<String>(), player.soughtIds)
+    }
+
+    @Test
+    fun `appendQueue ignores stale background pages after switching queues`() = runBlocking {
+        val resolver = FakeResolver()
+        val player = RecordingPlayer()
+        val coordinator = coordinator(resolver, player, this)
+
+        assertTrue(coordinator.submitAndPlay(listOf(track("a")), 0).await())
+        assertTrue(coordinator.submitAndPlay(listOf(track("x")), 0).await())
+
+        assertFalse(coordinator.appendQueue(listOf(track("b"), track("c")), "a").await())
+        assertEquals(listOf("x"), coordinator.snapshot.value.queue.map { it.id })
+    }
+
+    @Test
+    fun `advanceOnTrackEnded skips unplayable tracks and plays next playable track`() = runBlocking {
+        val resolver = FakeResolver(failuresRemaining = mapOf("b" to 2, "c" to 2))
+        val player = RecordingPlayer()
+        val coordinator = coordinator(resolver, player, this)
+
+        assertTrue(coordinator.submitAndPlay(listOf(track("a"), track("b"), track("c"), track("d"), track("e")), 0).await())
+        yieldUntil { resolver.calls.containsKey("b") }
+
+        assertTrue(coordinator.advanceOnTrackEnded().await())
+        assertEquals(3, coordinator.snapshot.value.currentIndex)
+        assertEquals("d", coordinator.snapshot.value.queue[3].id)
+        assertTrue("d" in player.loadedIds)
+        yieldUntil { "e" in player.appendedIds }
+    }
+
+    @Test
+    fun `recoverFromPlaybackError re-resolves expired track once then skips to next playable track`() = runBlocking {
+        val resolver = FakeResolver()
+        val player = RecordingPlayer()
+        val coordinator = coordinator(resolver, player, this)
+
+        assertTrue(coordinator.submitAndPlay(listOf(track("a"), track("b")), 0).await())
+        val initialLoads = player.loadedIds.size
+
+        assertTrue(coordinator.recoverFromPlaybackError("a").await())
+        assertEquals(initialLoads + 1, player.loadedIds.size)
+        assertEquals("a", player.loadedIds.last())
+        assertEquals(0, coordinator.snapshot.value.currentIndex)
+
+        assertTrue(coordinator.recoverFromPlaybackError("a").await())
+        assertEquals(1, coordinator.snapshot.value.currentIndex)
+        assertEquals(listOf("b"), player.soughtIds)
+    }
+
     private fun coordinator(
         resolver: QueueTrackResolver,
         player: QueuePlayerPort,

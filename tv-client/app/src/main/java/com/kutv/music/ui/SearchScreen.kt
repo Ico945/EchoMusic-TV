@@ -39,7 +39,7 @@ import kotlinx.coroutines.delay
 internal fun RepositorySearchScreen(
     repository: MusicRepository,
     content: TvContentRepository,
-    onPlay: (Track, List<Track>) -> Unit,
+    onPlay: (Track, List<Track>, TrackPageContinuation?) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var term by remember { mutableStateOf(query) }
@@ -324,7 +324,7 @@ internal fun RepositorySearchScreen(
                                     TrackRow(
                                         index = i,
                                         track = t,
-                                        onClick = { onPlay(t, songs) },
+                                        onClick = { onPlay(t, songs, null) },
                                         modifier = Modifier.contentEdges(last = i == songs.lastIndex),
                                     )
                                 }

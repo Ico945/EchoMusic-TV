@@ -10,6 +10,9 @@ import java.util.UUID
 interface DirectKeyValueStore {
     fun get(key: String): String?
     fun put(key: String, value: String)
+    fun putAll(entries: Map<String, String>) {
+        entries.forEach { (key, value) -> put(key, value) }
+    }
     fun remove(key: String)
 }
 
@@ -19,6 +22,10 @@ class MemoryDirectKeyValueStore(
     override fun get(key: String): String? = values[key]
     override fun put(key: String, value: String) {
         values[key] = value
+    }
+
+    override fun putAll(entries: Map<String, String>) {
+        values.putAll(entries)
     }
 
     override fun remove(key: String) {
@@ -37,6 +44,14 @@ class SharedPreferencesDirectKeyValueStore(context: Context) : DirectKeyValueSto
     @SuppressLint("UseKtx") // Device registration must not outpace durable identity storage.
     override fun put(key: String, value: String) {
         check(preferences.edit().putString(key, value).commit()) { "Unable to persist device identity" }
+    }
+
+    @SuppressLint("UseKtx") // Persist related entries atomically with observable durability.
+    override fun putAll(entries: Map<String, String>) {
+        if (entries.isEmpty()) return
+        val editor = preferences.edit()
+        entries.forEach { (key, value) -> editor.putString(key, value) }
+        check(editor.commit()) { "Unable to persist entries" }
     }
 
     @SuppressLint("UseKtx") // Callers require an observable persistence result.

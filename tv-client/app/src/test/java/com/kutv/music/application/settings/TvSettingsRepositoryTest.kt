@@ -1,5 +1,6 @@
 package com.kutv.music.application.settings
 
+import com.kutv.music.direct.DirectKeyValueStore
 import com.kutv.music.direct.MemoryDirectKeyValueStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,5 +103,39 @@ class TvSettingsRepositoryTest {
         assertEquals(100, settings.lyricFontScale)
         assertEquals(1024, settings.cacheLimitMb)
         assertEquals("blur", settings.lyricBackground)
+    }
+
+    @Test
+    fun `default quality persists atomically and updates repository state flow`() {
+        var putAllCalls = 0
+        val backing = mutableMapOf<String, String>()
+        val countingStore = object : DirectKeyValueStore {
+            override fun get(key: String): String? = backing[key]
+            override fun put(key: String, value: String) {
+                backing[key] = value
+            }
+
+            override fun putAll(entries: Map<String, String>) {
+                putAllCalls++
+                backing.putAll(entries)
+            }
+
+            override fun remove(key: String) {
+                backing.remove(key)
+            }
+        }
+        val firstSession = TvSettingsRepository(countingStore)
+        assertEquals("128", firstSession.state.value.defaultQuality)
+
+        firstSession.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, "flac").getOrThrow()
+        assertEquals("flac", firstSession.state.value.defaultQuality)
+        assertEquals(1, putAllCalls)
+
+        val secondSession = TvSettingsRepository(countingStore)
+        assertEquals("flac", secondSession.get().defaultQuality)
+        assertEquals("flac", secondSession.state.value.defaultQuality)
+
+        secondSession.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, "320").getOrThrow()
+        assertEquals("320", TvSettingsRepository(countingStore).get().defaultQuality)
     }
 }

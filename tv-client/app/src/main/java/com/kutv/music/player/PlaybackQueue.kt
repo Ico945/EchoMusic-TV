@@ -137,6 +137,8 @@ interface PlaybackQueueCommands {
     fun requestSelect(trackId: String, positionMs: Long = 0L, play: Boolean = false): Deferred<Boolean> =
         CompletableDeferred(false)
     fun enqueueNext(track: QueueTrack): Deferred<Boolean>
+    fun appendQueue(tracks: List<QueueTrack>, anchorTrackId: String): Deferred<Boolean> =
+        CompletableDeferred(false)
     fun requestNext(): Deferred<Boolean>
     fun requestPrevious(): Deferred<Boolean>
     fun onMediaItemTransition(trackId: String)
@@ -163,6 +165,7 @@ class PlaybackQueueCoordinator(
     private var currentIndex = -1
     private var pendingRestorePositionMs: Long? = null
     private var startReady: CompletableDeferred<Boolean>? = null
+    private var lastErrorRecovery: Pair<Long, String>? = null
     private val inFlight = mutableMapOf<ResolutionKey, ResolutionFlight>()
 
     fun restorePaused(
@@ -178,6 +181,7 @@ class PlaybackQueueCoordinator(
                 this@PlaybackQueueCoordinator.queue = queue.toList()
                 currentIndex = if (startIndex in queue.indices) startIndex else -1
                 pendingRestorePositionMs = positionMs.takeIf { currentIndex >= 0 && it >= 0L }
+                lastErrorRecovery = null
                 publishSnapshotLocked()
                 startReady = ready
                 generation
@@ -225,6 +229,7 @@ class PlaybackQueueCoordinator(
                 this@PlaybackQueueCoordinator.queue = queue.toList()
                 currentIndex = if (startIndex in queue.indices) startIndex else -1
                 pendingRestorePositionMs = null
+                lastErrorRecovery = null
                 publishSnapshotLocked()
                 startReady = ready
                 generation
@@ -282,6 +287,7 @@ class PlaybackQueueCoordinator(
                 startReady = CompletableDeferred(true)
                 currentIndex = target.index
                 pendingRestorePositionMs = null
+                lastErrorRecovery = null
                 publishSnapshotLocked()
                 generation
             }
@@ -354,6 +360,32 @@ class PlaybackQueueCoordinator(
         enqueueMutex.withLock { enqueueNextSerial(track) }
     }
 
+    override fun appendQueue(tracks: List<QueueTrack>, anchorTrackId: String): Deferred<Boolean> = scope.async {
+        if (tracks.isEmpty()) return@async true
+        val prefetchTarget = stateMutex.withLock {
+            if (queue.isEmpty() || queue.none { it.id == anchorTrackId }) return@async false
+            val remaining = (MAX_APPENDED_QUEUE_ITEMS - queue.size).coerceAtLeast(0)
+            if (remaining == 0) return@async true
+            val existingIds = queue.mapTo(HashSet(queue.size)) { it.id }
+            val additions = mutableListOf<QueueTrack>()
+            for (item in tracks) {
+                if (existingIds.add(item.id)) {
+                    additions += item
+                    if (additions.size >= remaining) break
+                }
+            }
+            if (additions.isEmpty()) return@async true
+            val wasAtEnd = currentIndex == queue.lastIndex
+            queue = queue + additions
+            publishSnapshotLocked()
+            if (wasAtEnd && currentIndex + 1 in queue.indices) generation to (currentIndex + 1) else null
+        }
+        if (prefetchTarget != null) {
+            prefetch(prefetchTarget.first, prefetchTarget.second)
+        }
+        true
+    }
+
     override fun clear(): Deferred<Boolean> = scope.async {
         stateMutex.withLock {
             startReady?.complete(false)
@@ -362,6 +394,7 @@ class PlaybackQueueCoordinator(
             queue = emptyList()
             currentIndex = -1
             pendingRestorePositionMs = null
+            lastErrorRecovery = null
             publishSnapshotLocked()
         }
         runCatching { player.clear() }.isSuccess
@@ -493,6 +526,125 @@ class PlaybackQueueCoordinator(
         true
     }
 
+    fun advanceOnTrackEnded(maxSkips: Int = 5): Deferred<Boolean> = scope.async {
+        val initial = stateMutex.withLock {
+            qualityRevision++
+            selectionRevision++
+            if (queue.isEmpty() || currentIndex !in queue.indices) return@async false
+            AdvanceStart(generation, selectionRevision, currentIndex, startReady)
+        }
+        if (initial.startReady?.await() != true) throw PlaybackCommandSupersededException()
+        var lastFailedTrack: QueueTrack? = null
+        val maxAttempts = (maxSkips.coerceAtLeast(0)) + 1
+        for (step in 1..maxAttempts) {
+            val candidateState = stateMutex.withLock {
+                if (generation != initial.generation || selectionRevision != initial.selectionRevision) {
+                    throw PlaybackCommandSupersededException()
+                }
+                val total = queue.size
+                if (total == 0) return@withLock null
+                val rawNext = initial.startIndex + step
+                val nextIndex = when {
+                    rawNext < total -> rawNext
+                    repeatAll && total > 1 -> rawNext % total
+                    repeatAll && total == 1 && step == 1 -> 0
+                    else -> -1
+                }
+                if (nextIndex < 0 || (step > 1 && nextIndex == initial.startIndex)) null
+                else nextIndex to queue[nextIndex]
+            } ?: break
+            val (candidateIndex, candidate) = candidateState
+            if (player.contains(candidate.id)) {
+                val committedGen = stateMutex.withLock {
+                    if (generation != initial.generation || selectionRevision != initial.selectionRevision ||
+                        queue.getOrNull(candidateIndex)?.id != candidate.id
+                    ) {
+                        throw PlaybackCommandSupersededException()
+                    }
+                    qualityRevision++
+                    selectionRevision++
+                    currentIndex = candidateIndex
+                    pendingRestorePositionMs = null
+                    lastErrorRecovery = null
+                    publishSnapshotLocked()
+                    generation
+                }
+                player.seekTo(candidate.id)
+                prefetch(committedGen, candidateIndex + 1)
+                return@async true
+            }
+            val resolved = try {
+                resolveSingleFlight(candidate)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                lastFailedTrack = candidate
+                continue
+            }
+            val committedGen = stateMutex.withLock {
+                if (generation != initial.generation || selectionRevision != initial.selectionRevision ||
+                    queue.getOrNull(candidateIndex)?.id != candidate.id
+                ) {
+                    throw PlaybackCommandSupersededException()
+                }
+                qualityRevision++
+                selectionRevision++
+                currentIndex = candidateIndex
+                pendingRestorePositionMs = null
+                lastErrorRecovery = null
+                publishSnapshotLocked()
+                generation
+            }
+            if (player.contains(candidate.id)) player.seekTo(candidate.id) else player.loadAndPlay(resolved)
+            prefetch(committedGen, candidateIndex + 1)
+            return@async true
+        }
+        lastFailedTrack?.let { failed ->
+            val currentGen = stateMutex.withLock { generation }
+            if (currentGen == initial.generation) {
+                emitError(currentGen, PlaybackQueueAction.NEXT, failed.id, "下一首加载失败，按确认键重试")
+            }
+        }
+        false
+    }
+
+    fun recoverFromPlaybackError(failedTrackId: String?): Deferred<Boolean> = scope.async {
+        val recoveryTarget = stateMutex.withLock {
+            val current = queue.getOrNull(currentIndex) ?: return@async false
+            if (failedTrackId != null && current.id != failedTrackId) return@async false
+            val recoveryKey = generation to current.id
+            if (lastErrorRecovery == recoveryKey) null else {
+                lastErrorRecovery = recoveryKey
+                qualityRevision++
+                selectionRevision++
+                SelectionTarget(generation, selectionRevision, currentIndex, current)
+            }
+        } ?: return@async advanceOnTrackEnded().await()
+        val resolved = try {
+            resolveSingleFlight(recoveryTarget.track)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (resolved != null) {
+            val committedGen = stateMutex.withLock {
+                if (generation != recoveryTarget.generation || selectionRevision != recoveryTarget.revision ||
+                    queue.getOrNull(recoveryTarget.index)?.id != recoveryTarget.track.id
+                ) {
+                    throw PlaybackCommandSupersededException()
+                }
+                pendingRestorePositionMs = null
+                publishSnapshotLocked()
+                generation
+            }
+            player.loadAndPlay(resolved)
+            prefetch(committedGen, recoveryTarget.index + 1)
+            return@async true
+        }
+        advanceOnTrackEnded().await()
+    }
+
     override fun requestPrevious(): Deferred<Boolean> = scope.async {
         val wrap = stateMutex.withLock {
             queue.lastOrNull()?.id?.takeIf { repeatAll && currentIndex == 0 }
@@ -536,7 +688,7 @@ class PlaybackQueueCoordinator(
             val transition = stateMutex.withLock {
                 val index = queue.indexOfFirst { it.id == trackId }
                 if (index < 0) null else {
-                    if (currentIndex != index) { qualityRevision++; selectionRevision++ }
+                    if (currentIndex != index) { qualityRevision++; selectionRevision++; lastErrorRecovery = null }
                     currentIndex = index
                     pendingRestorePositionMs = null
                     publishSnapshotLocked()
@@ -669,6 +821,17 @@ class PlaybackQueueCoordinator(
         val startReady: Deferred<Boolean>?,
         val navigationRevision: Long? = null,
     )
+
+    private data class AdvanceStart(
+        val generation: Long,
+        val selectionRevision: Long,
+        val startIndex: Int,
+        val startReady: Deferred<Boolean>?,
+    )
+
+    private companion object {
+        const val MAX_APPENDED_QUEUE_ITEMS = 500
+    }
 
     private data class SelectionTarget(
         val generation: Long, val revision: Long, val index: Int, val track: QueueTrack,

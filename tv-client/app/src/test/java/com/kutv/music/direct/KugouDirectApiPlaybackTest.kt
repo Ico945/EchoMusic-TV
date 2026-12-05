@@ -228,4 +228,47 @@ class KugouDirectApiPlaybackTest {
         assertEquals(fresh, store.loadCredentials())
         assertEquals("https://webfs.kugou.com/recovered.mp3", stream.url)
     }
+
+    @Test
+    fun `errcode 20018 in song url triggers session recovery and succeeds`() = runBlocking {
+        val old = KugouCredentials("42", "old-token")
+        val fresh = old.copy(token = "fresh-token")
+        val store = MemoryKugouCredentialStore().apply { save(old, KugouAccount("42", "fixture")) }
+        var refreshes = 0
+        val sessions = KugouSessionManager(object : KugouAuthGateway {
+            override suspend fun refresh(credentials: KugouCredentials): KugouCredentials {
+                refreshes++
+                return fresh
+            }
+            override suspend fun createQr() = error("unused")
+            override suspend fun pollQr(key: String) = error("unused")
+            override suspend fun getAccount(credentials: KugouCredentials) = error("unused")
+        }, store)
+        val device = KugouDeviceIdentity("a".repeat(32), "b".repeat(32), "uuid", "dfid")
+        val http = KugouHttpClient(
+            deviceProvider = { device },
+            credentialProvider = store::loadCredentials,
+            transport = KugouTransport { raw ->
+                val uri = java.net.URI(raw.url)
+                val token = uri.query.split("&").firstOrNull { it.startsWith("token=") }?.substringAfter("token=")
+                if (token == old.token) {
+                    KugouRawResponse(200, """{"status":0,"errcode":20018}""")
+                } else {
+                    assertEquals(fresh.token, token)
+                    KugouRawResponse(200, """{"status":1,"error_code":0,"data":{"url":"https://webfs.kugou.com/errcode-recovered.mp3"}}""")
+                }
+            },
+        )
+        val api = KugouDirectApi(
+            executor = http,
+            credentialProvider = store::loadCredentials,
+            deviceProvider = { device },
+            sessionManager = sessions,
+        )
+
+        val stream = api.getSongUrl("ABCDEF", "128", "9876")
+
+        assertEquals(1, refreshes)
+        assertEquals("https://webfs.kugou.com/errcode-recovered.mp3", stream.url)
+    }
 }

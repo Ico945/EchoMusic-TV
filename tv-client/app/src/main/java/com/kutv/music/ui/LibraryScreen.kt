@@ -37,6 +37,18 @@ internal fun <T> PagedContent(
     id: (T) -> String,
     body: @Composable (List<T>, (@Composable () -> Unit)?) -> Unit,
 ) {
+    PagedContentWithCursor(load = load, id = id) { items, _, footer ->
+        body(items, footer)
+    }
+}
+
+/** The next page starts when the footer enters the viewport. Existing rows keep their focus nodes. */
+@Composable
+internal fun <T> PagedContentWithCursor(
+    load: suspend (String?) -> Result<PagedResult<T>>,
+    id: (T) -> String,
+    body: @Composable (List<T>, String?, (@Composable () -> Unit)?) -> Unit,
+) {
     val request by rememberUpdatedState(load)
     var items by remember { mutableStateOf(emptyList<T>()) }
     var cursor by remember { mutableStateOf<String?>(null) }
@@ -97,7 +109,8 @@ internal fun <T> PagedContent(
             }
         }
     }
-    body(items, if (more) footer else null)
+    val pendingCursor = cursor.takeIf { more && items.isNotEmpty() }
+    body(items, pendingCursor, if (more) footer else null)
 }
 
 @Composable
@@ -140,25 +153,28 @@ internal fun CollectionDetail(
     kind: ContentKind,
     id: String,
     title: String,
-    onPlayAll: ((List<Track>) -> Unit)? = null,
-    play: (Track, List<Track>) -> Unit,
+    onPlayAll: ((List<Track>, TrackPageContinuation?) -> Unit)? = null,
+    play: (Track, List<Track>, TrackPageContinuation?) -> Unit,
 ) = key(kind, id) {
     // Cards use typed route ids; repository endpoints take the underlying KuGou id.
     val rawId = id.removePrefix(if (kind == ContentKind.ALBUM) "album:" else "playlist:")
-    PagedContent(
-        load = { cursor ->
-            if (kind == ContentKind.ALBUM) repo.albumTracks(rawId, cursor)
-            else repo.playlistTracks(rawId, cursor)
-        },
+    val loadPage: suspend (String?) -> Result<PagedResult<Track>> = { cursor ->
+        if (kind == ContentKind.ALBUM) repo.albumTracks(rawId, cursor)
+        else repo.playlistTracks(rawId, cursor)
+    }
+    PagedContentWithCursor(
+        load = loadPage,
         id = Track::id,
-    ) { tracks, footer ->
+    ) { tracks, nextCursor, footer ->
+        val continuation = nextCursor?.let { TrackPageContinuation(it, loadPage) }
         SongList(
             title = title,
             tracks = tracks,
             footer = footer,
-            onPlayAll = if (onPlayAll != null && tracks.isNotEmpty()) ({ onPlayAll(tracks) }) else null,
+            onPlayAll = if (onPlayAll != null && tracks.isNotEmpty()) ({ onPlayAll(tracks, continuation) }) else null,
+            hasMore = nextCursor != null,
             focusPlayAllFirst = false,
-            play = play,
+            play = { selected, list -> play(selected, list, continuation) },
         )
     }
 }
@@ -358,11 +374,14 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
             kind = if (active == LibrarySection.FAVORITE_ALBUMS) ContentKind.ALBUM else ContentKind.PLAYLIST,
             id = collection!!,
             title = collectionTitle,
-            onPlayAll = model::playAll,
-            play = model::play,
+            onPlayAll = { queueTracks, continuation -> model.playAll(queueTracks, continuation) },
+            play = { track, queueTracks, continuation -> model.play(track, queueTracks, continuation) },
         )
     } else key(active) {
-        PagedContent(load = { model.content.librarySection(active, it) }, id = ContentCard::id) { cards, footer ->
+        PagedContentWithCursor(
+            load = { model.content.librarySection(active, it) },
+            id = ContentCard::id,
+        ) { cards, nextCursor, footer ->
             if (active == LibrarySection.HISTORY || active == LibrarySection.FAVORITE_SONGS) {
                 val tracks = remember(cards, liked, additions) {
                     val page = cards.mapNotNull { model.boundTrack(it.id) }
@@ -370,13 +389,32 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
                         .filter { liked?.contains(it.favoriteKey()) != false }
                         .distinctBy { it.favoriteKey() }
                 }
+                val continuation = nextCursor?.let { cursorValue ->
+                    TrackPageContinuation(cursorValue) { pageCursor ->
+                        model.content.librarySection(active, pageCursor).map { cardPage ->
+                            val resolvedTracks = cardPage.items.mapNotNull { model.boundTrack(it.id) }
+                            val filteredTracks = if (active == LibrarySection.HISTORY) {
+                                resolvedTracks
+                            } else {
+                                resolvedTracks.filter { liked?.contains(it.favoriteKey()) != false }
+                            }
+                            PagedResult(
+                                items = filteredTracks,
+                                nextCursor = cardPage.nextCursor,
+                                total = cardPage.total,
+                                librarySync = cardPage.librarySync,
+                            )
+                        }
+                    }
+                }
                 SongList(
                     title = title,
                     tracks = tracks,
                     footer = footer,
-                    onPlayAll = if (tracks.isNotEmpty()) ({ model.playAll(tracks) }) else null,
+                    onPlayAll = if (tracks.isNotEmpty()) ({ model.playAll(tracks, continuation) }) else null,
+                    hasMore = nextCursor != null,
                     focusPlayAllFirst = false,
-                    play = model::play,
+                    play = { track, queueTracks -> model.play(track, queueTracks, continuation) },
                 )
             } else {
                 Column(Modifier.fillMaxSize()) {

@@ -1,6 +1,9 @@
 package com.kutv.music.application.settings
 
 import com.kutv.music.direct.DirectKeyValueStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 data class TvSettings(
     val reducedMotion: Boolean = false,
@@ -12,7 +15,12 @@ data class TvSettings(
 )
 
 class TvSettingsRepository(private val store: DirectKeyValueStore) {
-    fun get(): TvSettings = TvSettings(
+    private val _state = MutableStateFlow(readAll())
+    val state: StateFlow<TvSettings> = _state.asStateFlow()
+
+    fun get(): TvSettings = readAll()
+
+    private fun readAll(): TvSettings = TvSettings(
         reducedMotion = readBoolean(KEY_REDUCED_MOTION, false),
         defaultQuality = readQuality(),
         lyricFontScale = readInt(KEY_LYRIC_FONT_SCALE, 100, 80, 160),
@@ -21,10 +29,12 @@ class TvSettingsRepository(private val store: DirectKeyValueStore) {
         compatiblePluginsEnabled = readBoolean(KEY_COMPATIBLE_PLUGINS_ENABLED, true),
     )
 
+    @Synchronized
     fun update(key: String, value: Any?): Result<TvSettings> = runCatching {
-        val current = get()
+        val current = readAll()
         val updated = applyValue(current, key, value)
         persist(updated)
+        _state.value = updated
         updated
     }
 
@@ -39,12 +49,16 @@ class TvSettingsRepository(private val store: DirectKeyValueStore) {
     }
 
     private fun persist(settings: TvSettings) {
-        store.put(storageKey(KEY_REDUCED_MOTION), settings.reducedMotion.toString())
-        store.put(storageKey(KEY_DEFAULT_QUALITY), settings.defaultQuality)
-        store.put(storageKey(KEY_LYRIC_FONT_SCALE), settings.lyricFontScale.toString())
-        store.put(storageKey(KEY_LYRIC_BACKGROUND), settings.lyricBackground)
-        store.put(storageKey(KEY_CACHE_LIMIT_MB), settings.cacheLimitMb.toString())
-        store.put(storageKey(KEY_COMPATIBLE_PLUGINS_ENABLED), settings.compatiblePluginsEnabled.toString())
+        store.putAll(
+            mapOf(
+                storageKey(KEY_REDUCED_MOTION) to settings.reducedMotion.toString(),
+                storageKey(KEY_DEFAULT_QUALITY) to settings.defaultQuality,
+                storageKey(KEY_LYRIC_FONT_SCALE) to settings.lyricFontScale.toString(),
+                storageKey(KEY_LYRIC_BACKGROUND) to settings.lyricBackground,
+                storageKey(KEY_CACHE_LIMIT_MB) to settings.cacheLimitMb.toString(),
+                storageKey(KEY_COMPATIBLE_PLUGINS_ENABLED) to settings.compatiblePluginsEnabled.toString(),
+            )
+        )
     }
 
     private fun readBoolean(key: String, default: Boolean): Boolean = when (store.get(storageKey(key))) {

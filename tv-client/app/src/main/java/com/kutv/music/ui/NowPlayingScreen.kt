@@ -583,7 +583,7 @@ private fun LyricPane(lines: List<TimedLyricLine>, position: Long) {
         } else {
             val current = activeLyricIndex(lines, position).coerceAtLeast(0)
             val state = rememberLazyListState()
-            val lineHeight = 72.dp
+            val lineHeight = (72f * LocalFontScale.current.factor).dp
             LaunchedEffect(current, lines) { state.animateScrollToItem(current) }
             LazyColumn(
                 Modifier.fillMaxSize().fadingListEdges().focusProperties { canFocus = false },

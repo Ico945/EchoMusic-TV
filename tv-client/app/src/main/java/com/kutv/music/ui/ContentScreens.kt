@@ -32,6 +32,7 @@ internal fun SongList(
     tracks: List<Track>,
     footer: (@Composable () -> Unit)? = null,
     onPlayAll: (() -> Unit)? = null,
+    hasMore: Boolean = false,
     focusPlayAllFirst: Boolean = true,
     play: (Track, List<Track>) -> Unit,
 ) {
@@ -78,7 +79,7 @@ internal fun SongList(
             when {
                 onPlayAll == null -> DetailTitle(title)
                 focusPlayAllFirst -> DailySelectionHeader(title, tracks.size, onPlayAll)
-                else -> CollectionListHeader(title, tracks.size, onPlayAll)
+                else -> CollectionListHeader(title, tracks.size, hasMore, onPlayAll)
             }
         }
         itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
@@ -135,7 +136,7 @@ private fun DailySelectionHeader(title: String, count: Int, playAll: () -> Unit)
 }
 
 @Composable
-private fun CollectionListHeader(title: String, count: Int, playAll: () -> Unit) {
+private fun CollectionListHeader(title: String, count: Int, hasMore: Boolean, playAll: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = TvSpace.XS, vertical = TvSpace.SM),
         horizontalArrangement = Arrangement.spacedBy(TvSpace.LG),
@@ -156,7 +157,7 @@ private fun CollectionListHeader(title: String, count: Int, playAll: () -> Unit)
                 horizontalArrangement = Arrangement.spacedBy(TvSpace.XS),
             ) {
                 Text(
-                    text = "共 $count 首歌曲",
+                    text = if (hasMore) "已加载 $count 首，播放时自动加载全部" else "共 $count 首歌曲",
                     color = glass.secondary,
                     fontSize = TvType.Body,
                     lineHeight = TvType.BodyLine,

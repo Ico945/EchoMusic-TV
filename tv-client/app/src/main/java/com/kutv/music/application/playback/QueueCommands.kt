@@ -96,22 +96,22 @@ class PlaybackQueueRuntimeCommands(
     }
 
     private suspend fun submitResolved(tracks: List<Track>, startIndex: Int) {
-        val accepted = PlaybackQueueRuntime.submitAndPlay(tracks.map { it.toQueueTrack() }, startIndex)
+        val accepted = PlaybackQueueRuntime.submitAndPlay(tracks.map(Track::toQueueTrack), startIndex)
             ?.await()
             ?: false
         check(accepted) { "Playback service is unavailable" }
         queueIds = tracks.map(Track::id)
         queueIndex = startIndex
     }
-
-    private fun Track.toQueueTrack() = QueueTrack(
-        id = id,
-        title = title,
-        artists = artists,
-        artworkUrl = artworkUri,
-        album = album,
-        source = source,
-        durationMs = durationMs,
-        qualities = qualities,
-    )
 }
+
+internal fun Track.toQueueTrack(): QueueTrack = QueueTrack(
+    id = id,
+    title = title,
+    artists = artists,
+    artworkUrl = artworkUri,
+    album = album,
+    source = source,
+    durationMs = durationMs,
+    qualities = qualities,
+)

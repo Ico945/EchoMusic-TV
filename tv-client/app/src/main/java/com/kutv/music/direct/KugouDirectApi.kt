@@ -27,6 +27,8 @@ data class KugouStream(
 interface KugouPlaybackGateway {
     suspend fun getPrivilege(hash: String): KugouPrivilege
     suspend fun getSongUrl(hash: String, quality: String): KugouStream
+    suspend fun getSongUrl(hash: String, quality: String, albumId: String?): KugouStream =
+        getSongUrl(hash, quality)
 }
 
 data class KugouHomeFeed(
@@ -338,7 +340,10 @@ class KugouDirectApi(
         )
     }
 
-    override suspend fun getSongUrl(hash: String, quality: String): KugouStream = withSessionRecovery { credentials ->
+    override suspend fun getSongUrl(hash: String, quality: String): KugouStream =
+        getSongUrl(hash, quality, null)
+
+    override suspend fun getSongUrl(hash: String, quality: String, albumId: String?): KugouStream = withSessionRecovery { credentials ->
         ensureDeviceRegistered?.invoke()
         val device = deviceProvider?.invoke() ?: throw KugouNetworkException(KugouNetworkErrorKind.DATA)
         val mid = KugouCrypto.deriveMid(device.mid)
@@ -355,7 +360,7 @@ class KugouDirectApi(
                 query = linkedMapOf(
                     "userid" to credentials.userId,
                     "token" to credentials.token,
-                    "album_id" to 0,
+                    "album_id" to (albumId?.toLongOrNull() ?: 0L),
                     "area_code" to 1,
                     "hash" to normalizedHash,
                     "ssa_flag" to "is_fromtrack",
