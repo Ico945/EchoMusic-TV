@@ -271,4 +271,51 @@ class KugouDirectApiPlaybackTest {
         assertEquals(1, refreshes)
         assertEquals("https://webfs.kugou.com/errcode-recovered.mp3", stream.url)
     }
+
+    @Test
+    fun `lyrics succeeds when KuGou returns errcode 200`() = runBlocking {
+        val store = MemoryKugouCredentialStore().apply {
+            save(KugouCredentials("42", "token"), KugouAccount("42", "fixture"))
+        }
+        val device = KugouDeviceIdentity("a".repeat(32), "b".repeat(32), "uuid", "dfid")
+        val lrcBase64 = java.util.Base64.getEncoder().encodeToString("[00:01.00]Hello EchoMusic".toByteArray(Charsets.UTF_8))
+        val http = KugouHttpClient(
+            deviceProvider = { device },
+            credentialProvider = store::loadCredentials,
+            transport = KugouTransport { raw ->
+                when {
+                    raw.url.contains("/v1/search") -> KugouRawResponse(
+                        200,
+                        """{"status":200,"errcode":200,"candidates":[{"id":"lrc-1","accesskey":"key-1"}]}""",
+                    )
+                    raw.url.contains("/download") -> KugouRawResponse(
+                        200,
+                        """{"status":200,"errcode":200,"contenttype":1,"content":"$lrcBase64"}""",
+                    )
+                    else -> error("unexpected url: ${raw.url}")
+                }
+            },
+        )
+        val api = KugouDirectApi(
+            executor = http,
+            credentialProvider = store::loadCredentials,
+            deviceProvider = { device },
+        )
+        val track = com.kutv.music.core.model.Track(
+            id = "track-1",
+            title = "Song",
+            artists = listOf("Artist"),
+            album = "Album",
+            artworkUri = "",
+            durationMs = 180_000L,
+            qualities = listOf("128"),
+            source = com.kutv.music.core.model.PlaybackSource.Kugou("track-1", "ABCDEF"),
+        )
+        api.rememberTracks(listOf(track))
+
+        val lines = api.lyrics("track-1")
+
+        assertEquals(1, lines.size)
+        assertEquals("Hello EchoMusic", lines.first().text)
+    }
 }
