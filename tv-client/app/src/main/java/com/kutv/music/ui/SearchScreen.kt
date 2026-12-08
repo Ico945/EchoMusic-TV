@@ -40,6 +40,7 @@ internal fun RepositorySearchScreen(
     repository: MusicRepository,
     content: TvContentRepository,
     onPlay: (Track, List<Track>, TrackPageContinuation?) -> Unit,
+    onPlayAll: (List<Track>, TrackPageContinuation?) -> Unit = { _, _ -> },
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var term by remember { mutableStateOf(query) }
@@ -84,6 +85,7 @@ internal fun RepositorySearchScreen(
             kind = if (category == SearchCategory.ALBUM) ContentKind.ALBUM else ContentKind.PLAYLIST,
             id = collection!!,
             title = title,
+            onPlayAll = onPlayAll,
             play = onPlay,
         )
         return
@@ -270,7 +272,8 @@ internal fun RepositorySearchScreen(
                     GlassAction(
                         onClick = { category = type },
                         modifier = Modifier
-                            .size(width = 78.dp, height = 38.dp)
+                            .widthIn(min = 78.dp)
+                            .height(38.dp)
                             .contentEdges(first = true, entry = false)
                             .semantics { selected = active },
                         selected = active,
@@ -282,6 +285,7 @@ internal fun RepositorySearchScreen(
                             color = if (active) glass.ink else glass.secondary,
                             fontSize = TvType.Title,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 16.dp),
                         )
                         if (active) {
                             Box(

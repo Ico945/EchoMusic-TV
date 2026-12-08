@@ -204,15 +204,20 @@ object BrowseMapper {
         // the collection id required by the public detail/track endpoints.
         val rawId = firstString(item, "global_collection_id", "gid", "specialid", "listid", "special_id", "id")
             ?: return null
+        // On /v2/special_recommend, `pic` is the playlist creator's avatar (/kugouicon/)
+        // shared across playlists by the same uploader, whereas `imgurl` / `flexible_cover`
+        // carry the unique playlist cover artwork.
+        val primaryCover = firstString(item, "imgurl", "flexible_cover", "sizable_cover", "img", "cover", "image_url")
+        val fallbackPic = firstString(item, "pic")?.takeUnless { candidate ->
+            val creatorAvatar = firstString(item, "user_avatar")
+            candidate == creatorAvatar || candidate.contains("/kugouicon/", ignoreCase = true)
+        }
         return ContentCard(
             id = idPrefix + rawId,
             title = firstString(item, "name", "name_desc", "specialname", "title").orEmpty(),
             kind = ContentKind.PLAYLIST,
             subtitle = firstString(item, "intro", "desc", "author").orEmpty(),
-            // The same live rows offer an imge static pic alongside a flexible
-            // c1.kgimg cover. Prefer the static TV-safe variant, not an empty
-            // projection caused by selecting a CDN outside the image policy.
-            artworkUrl = normalizeImage(firstString(item, "pic", "img", "imgurl", "cover", "flexible_cover", "image_url")),
+            artworkUrl = normalizeImage(primaryCover ?: fallbackPic),
         )
     }
 

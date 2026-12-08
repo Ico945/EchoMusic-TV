@@ -9,12 +9,16 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.kutv.music.AppGraph
+import com.kutv.music.BuildConfig
 import com.kutv.music.application.playback.PlaybackControllerFacade
 import com.kutv.music.application.playback.toQueueTrack
 import com.kutv.music.core.model.*
 import kotlinx.coroutines.sync.withLock
 import com.kutv.music.player.MusicService
 import com.kutv.music.player.PlaybackQueueRuntime
+import com.kutv.music.update.AppUpdateController
+import com.kutv.music.update.GithubUpdateClient
+import com.kutv.music.update.UpdateUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +73,25 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
     val dataConnection = data.asStateFlow()
 
     private var started = false
+    private var startupUpdateChecked = false
     private var authRestoreReady = CompletableDeferred<Unit>()
+
+    private val updateController by lazy {
+        AppUpdateController(
+            appContext = getApplication<Application>().applicationContext,
+            client = GithubUpdateClient(),
+            currentVersionName = BuildConfig.VERSION_NAME,
+            scope = viewModelScope,
+        )
+    }
+    val updateState: kotlinx.coroutines.flow.StateFlow<UpdateUiState> get() = updateController.state
+
+    fun checkForUpdates(silent: Boolean = false) = updateController.checkForUpdates(silent, ::notifyUser)
+    fun downloadAndInstallUpdate() = updateController.downloadAndInstall(::notifyUser)
+    fun cancelUpdateDownload() = updateController.cancelDownload()
+    fun installDownloadedUpdate() = updateController.installDownloaded(::notifyUser)
+    fun openInstallPermissionSettings() = updateController.openInstallPermissionSettings(::notifyUser)
+    fun refreshUpdatePermission() = updateController.refreshPermissionState()
 
     fun start() {
         if (started) return
@@ -96,6 +118,13 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
                 return@launch
             }
             data.value = DataConnection.READY
+            if (!startupUpdateChecked) {
+                startupUpdateChecked = true
+                viewModelScope.launch {
+                    kotlinx.coroutines.delay(3_000L)
+                    checkForUpdates(silent = true)
+                }
+            }
             connect()
             try {
                 auth.restore()

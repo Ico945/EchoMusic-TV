@@ -269,8 +269,13 @@ internal fun NowPlayingScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val subtitleMeta = remember(track.artists, track.album) {
+                                listOf(track.artists.joinToString(" · "), track.album)
+                                    .filter(String::isNotBlank)
+                                    .joinToString(" · ")
+                            }
                             Text(
-                                text = track.artists.joinToString(" · "),
+                                text = subtitleMeta,
                                 color = glass.secondary,
                                 fontSize = TvType.Title,
                                 lineHeight = TvType.TitleLine,
@@ -501,7 +506,11 @@ internal fun NowPlayingScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "共 ${player.queue.size} 首",
+                                    text = if (player.queue.isNotEmpty()) {
+                                        "第 ${(player.queueIndex + 1).coerceIn(1, player.queue.size)} / ${player.queue.size} 首"
+                                    } else {
+                                        "共 0 首"
+                                    },
                                     color = glass.secondary,
                                     fontSize = TvType.Body,
                                     style = TvType.TabularStyle,
@@ -513,7 +522,7 @@ internal fun NowPlayingScreen(
                                 contentPadding = browsePadding(),
                                 verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
                             ) {
-                                itemsIndexed(player.queue) { index, t ->
+                                itemsIndexed(player.queue, key = { index, t -> "${t.id}-$index" }) { index, t ->
                                     val current = index == player.queueIndex.coerceAtLeast(0)
                                     if (current) LaunchedEffect(Unit) {
                                         withFrameNanos { }
@@ -584,7 +593,15 @@ private fun LyricPane(lines: List<TimedLyricLine>, position: Long) {
             val current = activeLyricIndex(lines, position).coerceAtLeast(0)
             val state = rememberLazyListState()
             val lineHeight = (72f * LocalFontScale.current.factor).dp
-            LaunchedEffect(current, lines) { state.animateScrollToItem(current) }
+            var lastLinesRef by remember { mutableStateOf<List<TimedLyricLine>?>(null) }
+            LaunchedEffect(current, lines) {
+                if (lastLinesRef !== lines) {
+                    lastLinesRef = lines
+                    state.scrollToItem(current)
+                } else {
+                    state.animateScrollToItem(current)
+                }
+            }
             LazyColumn(
                 Modifier.fillMaxSize().fadingListEdges().focusProperties { canFocus = false },
                 state = state,

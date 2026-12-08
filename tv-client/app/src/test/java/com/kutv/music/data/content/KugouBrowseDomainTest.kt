@@ -18,12 +18,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouBrowseDomainTest {
-    @Test fun `playlist cards prefer the available static cover on the approved CDN`() = runBlocking {
+    @Test fun `playlist cards prefer unique cover artwork over creator avatar pic`() = runBlocking {
         val result = domain({ request ->
-            if (request.path == "/v2/special_recommend") KugouResponse(200, JSONObject("""{"data":{"special_list":[{"global_collection_id":"p1","name":"Playlist","pic":"https://imge.kugou.com/{size}/static.jpg","flexible_cover":"https://c1.kgimg.com/animated.jpg","imgurl":"https://c1.kgimg.com/animated.jpg"}]}}"""))
+            if (request.path == "/v2/special_recommend") KugouResponse(200, JSONObject("""{"data":{"special_list":[{"global_collection_id":"p1","name":"Playlist","pic":"http://imge.kugou.com/kugouicon/165/avatar.jpg","user_avatar":"http://imge.kugou.com/kugouicon/165/avatar.jpg","flexible_cover":"http://c1.kgimg.com/custom/{size}/cover.jpg","imgurl":"http://c1.kgimg.com/custom/{size}/cover.jpg"}]}}"""))
             else ok()
         }, mutableListOf()).explore().getOrThrow()
-        assertEquals("https://imge.kugou.com/400/static.jpg", result.newPlaylists.single().artworkUrl)
+        assertEquals("https://c1.kgimg.com/custom/400/cover.jpg", result.newPlaylists.single().artworkUrl)
     }
     @Test fun `artist groups are fetched and deduplicated instead of a placeholder shelf`() = runBlocking {
         val result = domain({ request ->

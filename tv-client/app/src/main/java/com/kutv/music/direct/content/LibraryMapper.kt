@@ -247,11 +247,16 @@ object LibraryMapper {
                 // Personal cloudlist ids must never fall back to a public collection gid.
                 val listId = firstString(item, "listid", "list_id", "specialid", "id")
                     ?: throw LibraryReadException(LibraryReadException.Stage.ROW_ID)
+                val primaryCover = firstString(item, "img", "imgurl", "sizable_cover", "flexible_cover", "cover")
+                val fallbackPic = firstString(item, "pic")?.takeUnless { candidate ->
+                    val creatorAvatar = firstString(item, "user_avatar")
+                    candidate == creatorAvatar || candidate.contains("/kugouicon/", ignoreCase = true)
+                }
                 add(
                     PlaylistEntry(
                         listId = listId,
                         name = firstString(item, "listname", "name", "specialname", "title").orEmpty(),
-                        img = image(firstString(item, "img", "pic", "cover", "imgurl").orEmpty()),
+                        img = image((primaryCover ?: fallbackPic).orEmpty()),
                         type = item.optInt("type", 0),
                         source = item.optInt("source", 0),
                         listCreateListId = firstString(item, "list_create_listid", "list_create_gid").orEmpty(),

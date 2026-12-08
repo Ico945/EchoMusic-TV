@@ -142,6 +142,22 @@ class LibraryMapperTest {
     }
 
     @Test
+    fun `playlist cards prefer img or imgurl over kugouicon avatar pic`() {
+        val raw = JSONObject(
+            """{"data":{"info":[
+                {"listid":1,"listname":"HasImgUrl","pic":"http://imge.kugou.com/kugouicon/165/avatar.jpg","user_avatar":"http://imge.kugou.com/kugouicon/165/avatar.jpg","imgurl":"http://imge.kugou.com/soft/collection/{size}/cover.jpg"},
+                {"listid":2,"listname":"OnlyKugouIconPic","pic":"http://imge.kugou.com/kugouicon/165/avatar.jpg"},
+                {"listid":3,"listname":"RealPicFallback","pic":"https://s.kugou.com/plist/3.png"}
+            ]}}""",
+        )
+        val cards = LibraryMapper.playlistCards(raw)
+        assertEquals(3, cards.size)
+        assertEquals("https://imge.kugou.com/soft/collection/400/cover.jpg", cards[0].artworkUrl)
+        assertEquals("", cards[1].artworkUrl)
+        assertEquals("https://s.kugou.com/plist/3.png", cards[2].artworkUrl)
+    }
+
+    @Test
     fun `section cards dispatch favorites users to empty and total is read`() {
         assertTrue(LibraryMapper.sectionCards(LibrarySection.FAVORITE_USERS, fixture("user_playlist")).isEmpty())
         assertEquals(4, LibraryMapper.total(fixture("user_playlist")))

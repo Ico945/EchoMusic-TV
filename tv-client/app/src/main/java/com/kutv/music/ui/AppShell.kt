@@ -39,6 +39,7 @@ internal fun AppShell(
     toastMessage: String? = null,
     toastIsError: Boolean = false,
     onOpenPlayerFromShortcut: () -> Unit = onOpenPlayer,
+    updateAvailable: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val showMini = nowPlaying != null && destination != TopDestination.NOW_PLAYING && !loginVisible
@@ -114,6 +115,7 @@ internal fun AppShell(
                     nowPlaying = nowPlaying,
                     isPlaying = isPlaying,
                     onOpenPlayer = onOpenPlayerFromShortcut,
+                    updateAvailable = updateAvailable,
                 )
             }
             if (showMini) {

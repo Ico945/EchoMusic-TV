@@ -51,6 +51,7 @@ internal fun BrowseDestination(
     tune: (RadioStation) -> Unit,
     retry: () -> Unit,
     current: Track?,
+    onResumeCurrent: () -> Unit = {},
 ) {
     var detail by rememberSaveable { mutableStateOf<Detail?>(null) }
     var id by rememberSaveable { mutableStateOf("") }
@@ -153,7 +154,7 @@ internal fun BrowseDestination(
                 )
             }
             if (page == TopDestination.HOME) {
-                HomeGallery(feeds, { t, q -> play(t, q, null) }, tune, select, anchor, retry, current) {
+                HomeGallery(feeds, { t, q -> play(t, q, null) }, tune, select, anchor, retry, current, onResumeCurrent) {
                     open(Detail.DAILY, "daily", "每日精选", "daily-hero")
                 }
             } else {
@@ -211,14 +212,19 @@ private fun HomeGallery(
     anchor: (String) -> Modifier,
     retry: () -> Unit,
     current: Track?,
+    onResumeCurrent: () -> Unit,
     openDaily: () -> Unit,
 ) {
     val home = feeds.home
     val daily = feeds.dailyTracks
     val newSongs = home?.shelves?.find { it.id == "new" }?.tracks.orEmpty()
+    val historyTracks = home?.shelves?.find { it.id == "history" }?.tracks.orEmpty()
     val lists = feeds.shelfPlaylists
     val albums = feeds.gallery?.newAlbums.orEmpty()
     val stations = feeds.stations
+    val fontFactor = LocalFontScale.current.factor
+    val heroHeight = if (fontFactor > 1.05f) (144f * fontFactor).dp else 144.dp
+    val quickHeight = (heroHeight - TvSpace.SM) / 2
 
     LazyColumn(
         Modifier.fillMaxSize().fadingListEdges().testTag("home-feed"),
@@ -229,7 +235,7 @@ private fun HomeGallery(
         item("hero") {
             if (daily.isEmpty()) {
                 if (!feeds.homeReady) {
-                    HomeHeroSkeleton(Modifier.padding(horizontal = TvSpace.SM).height(144.dp))
+                    HomeHeroSkeleton(Modifier.padding(horizontal = TvSpace.SM).height(heroHeight))
                 }
                 return@item
             }
@@ -244,7 +250,7 @@ private fun HomeGallery(
                     onClick = openDaily,
                     modifier = Modifier
                         .weight(1.62f)
-                        .height(144.dp)
+                        .height(heroHeight)
                         .contentEdges(first = true)
                         .then(anchor("daily-hero")),
                     size = FocusSize.CARD,
@@ -309,24 +315,38 @@ private fun HomeGallery(
                     }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
-                    val recent = current ?: home?.shelves?.find { it.id == "history" }?.tracks?.firstOrNull()
+                    val recent = current ?: historyTracks.firstOrNull()
                     val quick = recent ?: newSongs.firstOrNull() ?: first
                     QuickCard(
                         label = if (recent != null) "继续收听" else "新声速听",
                         title = quick.displayTitle(),
                         image = quick.artworkUri,
-                        modifier = Modifier.contentEdges(first = true, entry = false),
+                        modifier = Modifier.height(quickHeight).contentEdges(first = true, entry = false),
                     ) {
-                        play(quick, if (recent != null) listOf(recent) else newSongs)
+                        when {
+                            current != null -> onResumeCurrent()
+                            recent != null -> play(recent, historyTracks.ifEmpty { listOf(recent) })
+                            else -> play(quick, newSongs)
+                        }
                     }
                     val list = feeds.heroPlaylist
                     if (list != null) {
-                        QuickCard("歌单精选", list.title, list.artworkUrl, anchor("quick-list")) {
+                        QuickCard(
+                            label = "歌单精选",
+                            title = list.title,
+                            image = list.artworkUrl,
+                            modifier = Modifier.height(quickHeight).then(anchor("quick-list")),
+                        ) {
                             open(list, "quick-list")
                         }
                     } else {
                         stations.firstOrNull()?.let { station ->
-                            QuickCard("电台直达", station.title, station.artwork, Modifier) { tune(station) }
+                            QuickCard(
+                                label = "电台直达",
+                                title = station.title,
+                                image = station.artwork,
+                                modifier = Modifier.height(quickHeight),
+                            ) { tune(station) }
                         }
                     }
                 }
@@ -368,7 +388,7 @@ private fun HomeGallery(
 private fun QuickCard(label: String, title: String, image: String, modifier: Modifier, click: () -> Unit) {
     GlassAction(
         onClick = click,
-        modifier = modifier.fillMaxWidth().height(66.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 66.dp),
         size = FocusSize.ROW,
         surfaceStyle = SurfaceStyle.QUIET,
     ) {
@@ -407,13 +427,28 @@ private fun DiscoveryGallery(
         value = (preferred.mapNotNull { label -> all.find { it.name == label } } + all).distinctBy { it.name }.take(7)
     }
     var category by rememberSaveable { mutableStateOf<Int?>(null) }
+    var categoryAttempt by remember { mutableIntStateOf(0) }
+    var categoryFailed by remember { mutableStateOf(false) }
     val cache = remember { mutableMapOf<Int, List<ContentCard>>() }
-    val filtered = key(category, lists) {
+    val filtered = key(category, lists, categoryAttempt) {
         val selected = category
-        if (selected == null) lists else produceState<List<ContentCard>?>(cache[selected], selected) {
+        if (selected == null) {
+            categoryFailed = false
+            lists
+        } else produceState<List<ContentCard>?>(cache[selected], selected, categoryAttempt) {
             if (value == null) {
-                value = withContext(Dispatchers.IO) { repo.categoryPlaylists(selected) }.getOrNull().orEmpty()
-                if (!value.isNullOrEmpty()) cache[selected] = value.orEmpty()
+                categoryFailed = false
+                val result = withContext(Dispatchers.IO) { repo.categoryPlaylists(selected) }
+                result.fold(
+                    onSuccess = { loaded ->
+                        value = loaded
+                        if (loaded.isNotEmpty()) cache[selected] = loaded
+                    },
+                    onFailure = {
+                        categoryFailed = true
+                        value = emptyList()
+                    },
+                )
             }
         }.value
     }
@@ -511,10 +546,11 @@ private fun DiscoveryGallery(
                         onClick = { category = option?.id },
                         modifier = Modifier.contentEdges(first = charts.isEmpty(), entry = charts.isEmpty() && option == null),
                         selected = isSelected,
+                        emphasis = if (isSelected) ButtonEmphasis.PRIMARY else ButtonEmphasis.SECONDARY,
                     ) {
                         Text(
                             text = option?.name ?: "全部",
-                            color = if (isSelected) glass.ink else glass.secondary,
+                            color = if (isSelected) glass.onAccent else glass.secondary,
                             fontSize = TvType.Body,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                         )
@@ -523,8 +559,26 @@ private fun DiscoveryGallery(
             }
         }
         if (category != null && grid.isEmpty()) item {
-            Box(Modifier.fillMaxWidth().height(112.dp), contentAlignment = Alignment.Center) {
-                Caption(if (filtered == null) "正在加载歌单…" else "这个分类暂无歌单")
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = TvSpace.LG),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
+            ) {
+                Caption(
+                    when {
+                        filtered == null -> "正在加载歌单…"
+                        categoryFailed -> "该分类歌单加载失败，请检查网络后重试"
+                        else -> "这个分类暂无歌单"
+                    },
+                )
+                if (categoryFailed) {
+                    GlassButton(
+                        onClick = { categoryAttempt++ },
+                        emphasis = ButtonEmphasis.PRIMARY,
+                    ) {
+                        Text("重试", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
         items(grid, key = { "grid-" + it.first().id }) { row ->

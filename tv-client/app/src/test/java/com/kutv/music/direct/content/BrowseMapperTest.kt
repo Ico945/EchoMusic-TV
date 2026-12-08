@@ -91,6 +91,22 @@ class BrowseMapperTest {
     }
 
     @Test
+    fun `recommended playlists prefer real cover over kugouicon creator avatar pic`() {
+        val payload = JSONObject(
+            """{"data":{"special_list":[
+                {"specialid":71,"specialname":"P1","pic":"http://imge.kugou.com/kugouicon/165/avatar.jpg","user_avatar":"http://imge.kugou.com/kugouicon/165/avatar.jpg","imgurl":"http://c1.kgimg.com/custom/{size}/real1.jpg","flexible_cover":"http://c1.kgimg.com/custom/{size}/real1.jpg"},
+                {"specialid":72,"specialname":"P2","pic":"http://imge.kugou.com/kugouicon/165/avatar.jpg","user_avatar":"http://imge.kugou.com/kugouicon/165/avatar.jpg"},
+                {"specialid":73,"specialname":"P3","pic":"https://imge.kugou.com/plist/73.jpg"}
+            ]}}""",
+        )
+        val cards = BrowseMapper.cardPage(payload, ContentKind.PLAYLIST, "playlist:").items
+        assertEquals(3, cards.size)
+        assertEquals("https://c1.kgimg.com/custom/400/real1.jpg", cards[0].artworkUrl)
+        assertEquals("", cards[1].artworkUrl)
+        assertEquals("https://imge.kugou.com/plist/73.jpg", cards[2].artworkUrl)
+    }
+
+    @Test
     fun `recommended playlists prefer the public global collection identity`() {
         val payload = JSONObject(
             """{"data":{"special_list":[{"specialid":71,"global_collection_id":"collection_fixture_71","specialname":"Playlist"}]}}""",

@@ -3,14 +3,19 @@ package com.kutv.music.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -47,12 +52,16 @@ internal fun <T> PagedContent(
 internal fun <T> PagedContentWithCursor(
     load: suspend (String?) -> Result<PagedResult<T>>,
     id: (T) -> String,
+    initialItems: List<T> = emptyList(),
+    initialCursor: String? = null,
+    initialMore: Boolean = true,
+    onStateChanged: ((List<T>, String?, Boolean) -> Unit)? = null,
     body: @Composable (List<T>, String?, (@Composable () -> Unit)?) -> Unit,
 ) {
     val request by rememberUpdatedState(load)
-    var items by remember { mutableStateOf(emptyList<T>()) }
-    var cursor by remember { mutableStateOf<String?>(null) }
-    var more by remember { mutableStateOf(true) }
+    var items by remember { mutableStateOf(initialItems) }
+    var cursor by remember { mutableStateOf(initialCursor) }
+    var more by remember { mutableStateOf(initialMore) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     val seen = remember { mutableSetOf<String?>() }
@@ -60,9 +69,12 @@ internal fun <T> PagedContentWithCursor(
         LaunchedEffect(cursor, attempt) {
             withContext(Dispatchers.IO) { request(cursor) }.fold({ page ->
                 seen.add(cursor)
-                items = (items + page.items).distinctBy(id)
-                more = page.nextCursor != null && page.nextCursor !in seen
+                val updatedItems = (items + page.items).distinctBy(id)
+                val nextMore = page.nextCursor != null && page.nextCursor !in seen
+                items = updatedItems
+                more = nextMore
                 cursor = page.nextCursor
+                onStateChanged?.invoke(updatedItems, page.nextCursor, nextMore)
             }, { cause ->
                 error = when (cause) {
                     is com.kutv.music.direct.KugouNetworkException -> cause.message
@@ -119,6 +131,9 @@ internal fun CollectionGrid(
     open: (ContentCard) -> Unit,
     footer: (@Composable () -> Unit)?,
     emptyMessage: String = "这里还没有收藏",
+    gridState: LazyGridState = rememberLazyGridState(),
+    restoreCardId: String? = null,
+    onRestoreConsumed: () -> Unit = {},
 ) {
     if (cards.isEmpty() && footer == null) {
         TvStatePanel(
@@ -130,17 +145,33 @@ internal fun CollectionGrid(
     }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(144.dp),
+        state = gridState,
         modifier = Modifier.fillMaxSize().fadingListEdges(),
         contentPadding = browsePadding(),
         horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
         verticalArrangement = Arrangement.spacedBy(TvSpace.MD),
     ) {
         itemsIndexed(cards, key = { _, c -> c.id }) { i, card ->
+            val restoreModifier = if (restoreCardId == card.id) {
+                Modifier.composed {
+                    val target = remember { FocusRequester() }
+                    LaunchedEffect(restoreCardId) {
+                        withFrameNanos { }
+                        if (target.requestFocus()) onRestoreConsumed()
+                    }
+                    Modifier.focusRequester(target)
+                }
+            } else {
+                Modifier
+            }
             MediaPosterCard(
                 title = card.title,
                 imageUrl = card.artworkUrl,
                 onClick = { open(card) },
-                modifier = Modifier.fillMaxWidth().contentEdges(first = i == 0),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .contentEdges(first = i == 0)
+                    .then(restoreModifier),
             )
         }
         if (footer != null) item(span = { GridItemSpan(maxLineSpan) }) { footer() }
@@ -226,20 +257,35 @@ private val secondaryLibraryTiles = listOf(
 
 private val sections = (primaryLibraryTiles + secondaryLibraryTiles).map { it.section to it.title }
 
+private data class CachedGridSection(
+    val cards: List<ContentCard>,
+    val cursor: String?,
+    val more: Boolean,
+)
+
 @Composable
 internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, login: () -> Unit) {
     val focus = LocalShellFocus.current
     var section by rememberSaveable { mutableStateOf<LibrarySection?>(null) }
     var collection by rememberSaveable { mutableStateOf<String?>(null) }
     var collectionTitle by rememberSaveable { mutableStateOf("") }
+    var originCardId by rememberSaveable { mutableStateOf("") }
+    var returningToGrid by rememberSaveable { mutableStateOf(false) }
+    val gridHolder = rememberSaveableStateHolder()
+    val cachedGrids = remember(account?.userId) { mutableStateMapOf<LibrarySection, CachedGridSection>() }
     val active = section
     val title = sections.find { it.first == active }?.second.orEmpty()
     val liked by model.favoriteKeys.collectAsState()
     val additions by model.favoriteAdditions.collectAsState()
 
     BackHandler(enabled = active != null) {
-        focus?.pendingEntry = true
-        if (collection != null) collection = null else section = null
+        if (collection != null) {
+            returningToGrid = true
+            collection = null
+        } else {
+            focus?.pendingEntry = true
+            section = null
+        }
     }
 
     if (active == null) {
@@ -251,120 +297,127 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
             }
         }
 
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().fadingListEdges(),
+            contentPadding = browsePadding(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(
-                text = "我的音乐",
-                color = glass.ink,
-                fontSize = TvType.PageTitle,
-                lineHeight = TvType.PageTitleLine,
-                fontWeight = FontWeight.Bold,
-            )
+            item {
+                Text(
+                    text = "我的音乐",
+                    color = glass.ink,
+                    fontSize = TvType.PageTitle,
+                    lineHeight = TvType.PageTitleLine,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
 
             // 账号卡：首焦入口，按 Up 回到顶部导航
-            GlassAction(
-                onClick = login,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(78.dp)
-                    .contentEdges(first = true, entry = true),
-                size = FocusSize.ROW,
-                surfaceStyle = SurfaceStyle.RAISED,
-                shapeOverride = RoundedCornerShape(TvRadius.LG),
-            ) {
-                Row(
-                    Modifier.fillMaxSize().padding(horizontal = TvSpace.LG),
-                    verticalAlignment = Alignment.CenterVertically,
+            item {
+                GlassAction(
+                    onClick = login,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 78.dp)
+                        .contentEdges(first = true, entry = true),
+                    size = FocusSize.ROW,
+                    surfaceStyle = SurfaceStyle.RAISED,
+                    shapeOverride = RoundedCornerShape(TvRadius.LG),
                 ) {
-                    if (account?.avatarUrl != null) {
-                        AsyncArtwork(account.avatarUrl, Modifier.size(48.dp).clip(CircleShape))
-                    } else {
-                        Box(
-                            Modifier
-                                .size(48.dp)
-                                .background(glass.surfaceFocused, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_nav_user),
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp),
-                                tint = glass.ink,
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = TvSpace.LG, vertical = TvSpace.SM),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (account?.avatarUrl != null) {
+                            AsyncArtwork(account.avatarUrl, Modifier.size(48.dp).clip(CircleShape))
+                        } else {
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .background(glass.surfaceFocused, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_nav_user),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp),
+                                    tint = glass.ink,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(TvSpace.MD))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = account?.nickname ?: "登录酷狗账号",
+                                color = glass.ink,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (account == null) {
+                                    "扫码登录解锁完整曲库与收藏"
+                                } else if (account.membership == "none") {
+                                    "已连接酷狗账号"
+                                } else {
+                                    "酷狗 ${account.membership.uppercase()} 会员"
+                                },
+                                color = glass.secondary,
+                                fontSize = TvType.Body,
+                                lineHeight = TvType.BodyLine,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                    }
-                    Spacer(Modifier.width(TvSpace.MD))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = account?.nickname ?: "登录酷狗账号",
-                            color = glass.ink,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (account == null) {
-                                "扫码登录解锁完整曲库与收藏"
-                            } else if (account.membership == "none") {
-                                "已连接酷狗账号"
-                            } else {
-                                "酷狗 ${account.membership.uppercase()} 会员"
-                            },
-                            color = glass.secondary,
-                            fontSize = TvType.Body,
-                            lineHeight = TvType.BodyLine,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .background(
-                                if (account == null) glass.accent else glass.surfaceFocused,
-                                pillShape,
+                        Box(
+                            Modifier
+                                .background(
+                                    if (account == null) glass.accent else glass.surfaceFocused,
+                                    pillShape,
+                                )
+                                .padding(horizontal = TvSpace.MD, vertical = TvSpace.XS),
+                        ) {
+                            Text(
+                                text = if (account == null) "扫码登录" else "管理账号",
+                                color = if (account == null) glass.onAccent else glass.ink,
+                                fontSize = TvType.Body,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                            .padding(horizontal = TvSpace.MD, vertical = TvSpace.XS),
-                    ) {
-                        Text(
-                            text = if (account == null) "扫码登录" else "管理账号",
-                            color = if (account == null) glass.onAccent else glass.ink,
-                            fontSize = TvType.Body,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        }
                     }
                 }
             }
 
             // 2+3 均衡大卡片网格：第 1 行 2 张高频大卡
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
-            ) {
-                primaryLibraryTiles.forEach { spec ->
-                    LibraryEntryCard(
-                        spec = spec,
-                        modifier = Modifier.weight(1f).height(104.dp),
-                        onClick = { openSection(spec.section) },
-                    )
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+                ) {
+                    primaryLibraryTiles.forEach { spec ->
+                        LibraryEntryCard(
+                            spec = spec,
+                            modifier = Modifier.weight(1f).heightIn(min = 104.dp),
+                            onClick = { openSection(spec.section) },
+                        )
+                    }
                 }
             }
 
             // 第 2 行 3 张歌单与专辑卡（每张均挂载 contentEdges(last = true) 以直达 MiniPlayer）
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
-            ) {
-                secondaryLibraryTiles.forEach { spec ->
-                    LibraryEntryCard(
-                        spec = spec,
-                        modifier = Modifier.weight(1f).height(96.dp).contentEdges(last = true),
-                        onClick = { openSection(spec.section) },
-                    )
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+                ) {
+                    secondaryLibraryTiles.forEach { spec ->
+                        LibraryEntryCard(
+                            spec = spec,
+                            modifier = Modifier.weight(1f).heightIn(min = 96.dp).contentEdges(last = true),
+                            onClick = { openSection(spec.section) },
+                        )
+                    }
                 }
             }
         }
@@ -378,9 +431,18 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
             play = { track, queueTracks, continuation -> model.play(track, queueTracks, continuation) },
         )
     } else key(active) {
+        val snapshot = cachedGrids[active]
         PagedContentWithCursor(
             load = { model.content.librarySection(active, it) },
             id = ContentCard::id,
+            initialItems = snapshot?.cards.orEmpty(),
+            initialCursor = snapshot?.cursor,
+            initialMore = snapshot?.more ?: true,
+            onStateChanged = { items, nextCursor, hasMore ->
+                if (active != LibrarySection.HISTORY && active != LibrarySection.FAVORITE_SONGS) {
+                    cachedGrids[active] = CachedGridSection(items, nextCursor, hasMore)
+                }
+            },
         ) { cards, nextCursor, footer ->
             if (active == LibrarySection.HISTORY || active == LibrarySection.FAVORITE_SONGS) {
                 val tracks = remember(cards, liked, additions) {
@@ -417,17 +479,23 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
                     play = { track, queueTracks -> model.play(track, queueTracks, continuation) },
                 )
             } else {
-                Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.padding(horizontal = TvSpace.SM)) { DetailTitle(title) }
-                    CollectionGrid(
-                        cards = cards,
-                        open = { card ->
-                            collection = card.detailId ?: card.id
-                            collectionTitle = card.title
-                            focus?.pendingEntry = true
-                        },
-                        footer = footer,
-                    )
+                gridHolder.SaveableStateProvider("grid-${active.name}") {
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.padding(horizontal = TvSpace.SM)) { DetailTitle(title) }
+                        CollectionGrid(
+                            cards = cards,
+                            open = { card ->
+                                originCardId = card.id
+                                returningToGrid = false
+                                collection = card.detailId ?: card.id
+                                collectionTitle = card.title
+                                focus?.pendingEntry = true
+                            },
+                            footer = footer,
+                            restoreCardId = originCardId.takeIf { returningToGrid && it.isNotBlank() },
+                            onRestoreConsumed = { returningToGrid = false },
+                        )
+                    }
                 }
             }
         }

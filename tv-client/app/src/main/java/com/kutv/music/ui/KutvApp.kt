@@ -13,17 +13,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
+import com.kutv.music.BuildConfig
 import com.kutv.music.R
 import com.kutv.music.application.playback.PlayerSnapshot
 import com.kutv.music.application.settings.TvSettingsRepository
 import com.kutv.music.core.model.PlaybackSource
 import com.kutv.music.core.model.Track
 import com.kutv.music.direct.KugouSessionState
+import com.kutv.music.update.UpdateUiState
+import com.kutv.music.update.hasAvailableUpdate
 import com.kutv.music.ui.components.HomeHeroSkeleton
 import com.kutv.music.ui.components.PosterShelfSkeleton
 import com.kutv.music.ui.components.TvStatePanel
@@ -171,6 +176,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
         else -> banner?.text
     }
     val shellToastError = exitDeadline == 0L && banner?.isError == true
+    val updateState by model.updateState.collectAsStateWithLifecycle()
     CompositionLocalProvider(LocalSongActions provides actions) {
         AppShell(
             focus = focus,
@@ -200,6 +206,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
             toastMessage = shellToastText,
             toastIsError = shellToastError,
             onOpenPlayerFromShortcut = { playerOrigin = focus.current; playerVisible = true },
+            updateAvailable = updateState.hasAvailableUpdate,
         ) {
             when (data) {
                 DataConnection.STARTING -> LoadingContent()
@@ -232,11 +239,31 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                                 tune = { station -> if (account == null) openLogin() else model.playStation(station) },
                                 retry = model::retryBrowse,
                                 current = player.currentTrack,
+                                onResumeCurrent = {
+                                    playerOrigin = focus.current
+                                    playerVisible = true
+                                    if (!player.isPlaying) model.command { setPlaying(true) }
+                                },
                             )
                         }
                         TopDestination.LIBRARY -> LibraryScreen(model, account?.account, openLogin)
-                        TopDestination.SEARCH -> RepositorySearchScreen(model.music, model.content, playTrack)
-                        TopDestination.SETTINGS -> QualitySettings(model.settings, model::notifyUser)
+                        TopDestination.SEARCH -> RepositorySearchScreen(
+                            repository = model.music,
+                            content = model.content,
+                            onPlay = playTrack,
+                            onPlayAll = playQueue,
+                        )
+                        TopDestination.SETTINGS -> QualitySettings(
+                            settings = model.settings,
+                            updateState = updateState,
+                            onCheckUpdate = { model.checkForUpdates(silent = false) },
+                            onDownloadAndInstall = model::downloadAndInstallUpdate,
+                            onCancelDownload = model::cancelUpdateDownload,
+                            onInstallDownloaded = model::installDownloadedUpdate,
+                            onOpenInstallPermission = model::openInstallPermissionSettings,
+                            onRefreshUpdatePermission = model::refreshUpdatePermission,
+                            onNotify = model::notifyUser,
+                        )
                         TopDestination.NOW_PLAYING -> Unit
                     }
                 }
@@ -318,8 +345,20 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
 @Composable
 private fun QualitySettings(
     settings: TvSettingsRepository,
+    updateState: UpdateUiState,
+    onCheckUpdate: () -> Unit,
+    onDownloadAndInstall: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallDownloaded: () -> Unit,
+    onOpenInstallPermission: () -> Unit,
+    onRefreshUpdatePermission: () -> Unit,
     onNotify: (String) -> Unit,
 ) {
+    LifecycleResumeEffect(Unit) {
+        onRefreshUpdatePermission()
+        onPauseOrDispose { }
+    }
+
     val currentSettings by settings.state.collectAsStateWithLifecycle()
     val quality = currentSettings.defaultQuality
     val appearance = LocalAppearance.current
@@ -477,9 +516,7 @@ private fun QualitySettings(
                                     .onSuccess { onNotify("默认音质已设为 $label") }
                                     .onFailure { onNotify("音质设置保存失败，请重试") }
                             },
-                            modifier = Modifier
-                                .contentEdges(last = true)
-                                .testTag("quality-$id"),
+                            modifier = Modifier.testTag("quality-$id"),
                             selected = isSelected,
                             emphasis = if (isSelected) ButtonEmphasis.PRIMARY else ButtonEmphasis.SECONDARY,
                         ) {
@@ -494,6 +531,18 @@ private fun QualitySettings(
             }
         }
 
+        // 分组 4：软件更新（直连 GitHub Releases）
+        item {
+            UpdateSettingsCard(
+                updateState = updateState,
+                onCheckUpdate = onCheckUpdate,
+                onDownloadAndInstall = onDownloadAndInstall,
+                onCancelDownload = onCancelDownload,
+                onInstallDownloaded = onInstallDownloaded,
+                onOpenInstallPermission = onOpenInstallPermission,
+            )
+        }
+
         item {
             Text(
                 text = "遥控器提示：方向键浏览，确认键播放，返回键快速回到顶部导航，菜单键或顶部「播放中」入口随时直达全屏歌词",
@@ -503,6 +552,242 @@ private fun QualitySettings(
             )
         }
     }
+}
+
+@Composable
+private fun UpdateSettingsCard(
+    updateState: UpdateUiState,
+    onCheckUpdate: () -> Unit,
+    onDownloadAndInstall: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallDownloaded: () -> Unit,
+    onOpenInstallPermission: () -> Unit,
+) {
+    val cardShape = RoundedCornerShape(TvRadius.LG)
+    val versionText = "v${BuildConfig.VERSION_NAME}"
+    val latestRelease = when (updateState) {
+        is UpdateUiState.Available -> updateState.release
+        is UpdateUiState.Downloading -> updateState.release
+        is UpdateUiState.ReadyToInstall -> updateState.release
+        is UpdateUiState.PermissionRequired -> updateState.release
+        is UpdateUiState.Error -> updateState.release
+        else -> null
+    }
+    val statusDescription = when (updateState) {
+        UpdateUiState.Idle -> "从 GitHub Releases 自动拉取最新版安装包，省去 U 盘拷贝步骤"
+        UpdateUiState.Checking -> "正在从 GitHub 查询最新发布版本…"
+        is UpdateUiState.UpToDate -> "当前已是最新版本（$versionText）"
+        is UpdateUiState.Available -> {
+            val sizeLabel = if (updateState.release.assetSizeBytes > 0L) {
+                " · ${formatUpdateSize(updateState.release.assetSizeBytes)}"
+            } else ""
+            "发现新版本 ${updateState.release.tagName}$sizeLabel，支持应用内直接下载并拉起更新"
+        }
+        is UpdateUiState.Downloading -> {
+            val total = updateState.totalBytes
+            val done = updateState.downloadedBytes
+            if (total > 0L) {
+                val percent = ((done * 100L) / total).coerceIn(0L, 100L)
+                "正在下载 ${updateState.release.tagName}：$percent%（${formatUpdateSize(done)} / ${formatUpdateSize(total)}）"
+            } else {
+                "正在下载 ${updateState.release.tagName}：已下载 ${formatUpdateSize(done)}"
+            }
+        }
+        is UpdateUiState.ReadyToInstall -> "${updateState.release.tagName} 已下载并校验完成，点击立即安装即可覆盖升级"
+        is UpdateUiState.PermissionRequired -> "需要授予「安装未知应用」权限后，才能直接安装 ${updateState.release.tagName}"
+        is UpdateUiState.Error -> updateState.message
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(glass.surfaceRaised, cardShape)
+            .padding(horizontal = TvSpace.LG, vertical = TvSpace.MD)
+            .testTag("update-section"),
+        verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TvSpace.SM),
+            ) {
+                Text(
+                    text = "软件更新",
+                    color = glass.ink,
+                    fontSize = TvType.SectionTitle,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Box(
+                    Modifier
+                        .background(glass.surfaceQuiet, pillShape)
+                        .padding(horizontal = TvSpace.SM, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = versionText,
+                        color = glass.secondary,
+                        fontSize = TvType.Body,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                if (latestRelease != null) {
+                    Box(
+                        Modifier
+                            .background(glass.accentSoft, pillShape)
+                            .padding(horizontal = TvSpace.SM, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "有新版本 ${latestRelease.tagName}",
+                            color = glass.accent,
+                            fontSize = TvType.Body,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            Text(
+                text = statusDescription,
+                color = if (updateState is UpdateUiState.Error) glass.danger else glass.secondary,
+                fontSize = TvType.Body,
+                lineHeight = TvType.BodyLine,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (updateState is UpdateUiState.Downloading) {
+            val fraction = if (updateState.totalBytes > 0L) {
+                (updateState.downloadedBytes.toFloat() / updateState.totalBytes.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .background(glass.hairline, pillShape),
+            ) {
+                if (fraction > 0f) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(fraction)
+                            .background(glass.accent, pillShape),
+                    )
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
+            when (updateState) {
+                UpdateUiState.Idle,
+                is UpdateUiState.UpToDate,
+                -> {
+                    GlassButton(
+                        onClick = onCheckUpdate,
+                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
+                        emphasis = ButtonEmphasis.SECONDARY,
+                    ) {
+                        Text("检查更新", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
+                    }
+                }
+                UpdateUiState.Checking -> {
+                    GlassButton(
+                        onClick = {},
+                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
+                        emphasis = ButtonEmphasis.SECONDARY,
+                    ) {
+                        Text("正在检查…", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
+                    }
+                }
+                is UpdateUiState.Available -> {
+                    GlassButton(
+                        onClick = onDownloadAndInstall,
+                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
+                        emphasis = ButtonEmphasis.PRIMARY,
+                    ) {
+                        Text("下载并安装", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
+                    }
+                    GlassButton(
+                        onClick = onCheckUpdate,
+                        modifier = Modifier.contentEdges(last = true).testTag("update-action-secondary"),
+                        emphasis = ButtonEmphasis.SECONDARY,
+                    ) {
+                        Text("重新检查", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
+                    }
+                }
+                is UpdateUiState.Downloading -> {
+                    GlassButton(
+                        onClick = onCancelDownload,
+                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
+                        emphasis = ButtonEmphasis.SECONDARY,
+                    ) {
+                        Text("取消下载", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
+                    }
+                }
+                is UpdateUiState.ReadyToInstall -> {
+                    GlassButton(
+                        onClick = onInstallDownloaded,
+                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
+                        emphasis = ButtonEmphasis.PRIMARY,
+                    ) {
+                        Text("立即安装", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
+                    }
+                    GlassButton(
+                        onClick = onDownloadAndInstall,
+                        modifier = Modifier.contentEdges(last = true).testTag("update-action-secondary"),
+                        emphasis = ButtonEmphasis.SECONDARY,
+                    ) {
+                        Text("重新下载", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
+                    }
+                }
+                is UpdateUiState.PermissionRequired -> {
+                    GlassButton(
+                        onClick = onOpenInstallPermission,
+                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
+                        emphasis = ButtonEmphasis.PRIMARY,
+                    ) {
+                        Text("去开启安装权限", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
+                    }
+                    GlassButton(
+                        onClick = onInstallDownloaded,
+                        modifier = Modifier.contentEdges(last = true).testTag("update-action-secondary"),
+                        emphasis = ButtonEmphasis.SECONDARY,
+                    ) {
+                        Text("立即安装", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
+                    }
+                }
+                is UpdateUiState.Error -> {
+                    if (updateState.release != null) {
+                        GlassButton(
+                            onClick = onDownloadAndInstall,
+                            modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
+                            emphasis = ButtonEmphasis.PRIMARY,
+                        ) {
+                            Text("重试下载", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
+                        }
+                        GlassButton(
+                            onClick = onCheckUpdate,
+                            modifier = Modifier.contentEdges(last = true).testTag("update-action-secondary"),
+                            emphasis = ButtonEmphasis.SECONDARY,
+                        ) {
+                            Text("重新检查", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
+                        }
+                    } else {
+                        GlassButton(
+                            onClick = onCheckUpdate,
+                            modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
+                            emphasis = ButtonEmphasis.PRIMARY,
+                        ) {
+                            Text("重试检查", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatUpdateSize(bytes: Long): String {
+    val mb = bytes.coerceAtLeast(0L).toDouble() / (1024.0 * 1024.0)
+    return String.format(java.util.Locale.US, "%.1f MB", mb)
 }
 
 /** A request belongs to the visible destination and account. Leaving cancels it, retry starts a fresh load. */

@@ -36,6 +36,7 @@ internal fun TopNav(
     nowPlaying: Track? = null,
     isPlaying: Boolean = false,
     onOpenPlayer: () -> Unit = {},
+    updateAvailable: Boolean = false,
 ) {
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
@@ -186,6 +187,7 @@ internal fun TopNav(
                 icon = R.drawable.ic_nav_settings,
                 tag = "settings",
                 selected = !accountOpen && page == TopDestination.SETTINGS,
+                badgeAccent = updateAvailable,
                 onClick = { navigate(TopDestination.SETTINGS) },
             )
             if (nowPlaying != null) {
@@ -226,6 +228,7 @@ private fun NavIcon(
     tag: String,
     selected: Boolean,
     badgeOnline: Boolean = false,
+    badgeAccent: Boolean = false,
     onClick: () -> Unit,
 ) {
     GlassAction(
@@ -244,13 +247,13 @@ private fun NavIcon(
                 modifier = Modifier.size(19.dp),
                 tint = if (selected) glass.accent else glass.ink,
             )
-            if (badgeOnline) {
+            if (badgeOnline || badgeAccent) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 6.dp, end = 6.dp)
                         .size(6.dp)
-                        .background(glass.success, CircleShape)
+                        .background(if (badgeAccent) glass.accent else glass.success, CircleShape)
                 )
             }
         }
