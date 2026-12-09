@@ -132,6 +132,7 @@ fun MediaPosterCard(
     subtitle: String? = null,
     circularArtwork: Boolean = false,
     badge: String? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val artworkShape = if (circularArtwork) CircleShape else RoundedCornerShape(TvRadius.MD)
     var cardFocused by remember { mutableStateOf(false) }
@@ -141,6 +142,7 @@ fun MediaPosterCard(
         modifier = modifier.onFocusChanged { cardFocused = it.hasFocus },
         size = FocusSize.CARD,
         surfaceStyle = SurfaceStyle.QUIET,
+        onLongClick = onLongClick,
     ) {
         Column(Modifier.fillMaxWidth().padding(TvSpace.XS)) {
             Box(
@@ -213,13 +215,32 @@ fun TrackRow(
     isPlaying: Boolean? = null,
 ) {
     val highlight = LocalPlaybackHighlight.current
-    val current = isCurrent ?: (highlight.currentTrackId == track.id)
+    val current = isCurrent ?: highlight.matches(track)
     val playing = isPlaying ?: (current && highlight.isPlaying)
     val actions = LocalSongActions.current.takeIf { inlineActions }
     val main = remember(track.id) { FocusRequester() }
     val first = remember(track.id) { FocusRequester() }
     val manager = LocalFocusManager.current
     var active by remember(track.id) { mutableStateOf(false) }
+    var menuVisible by remember(track.id) { mutableStateOf(false) }
+
+    if (menuVisible && actions != null) {
+        val liked = track.favoriteKey() in actions.favorites
+        TvQuickActionDialog(
+            title = track.displayTitle(),
+            subtitle = track.artists.joinToString(" · "),
+            items = buildList {
+                add(TvQuickMenuItem("立即播放", emphasized = true) { onClick() })
+                add(TvQuickMenuItem("下一首播放") { actions.enqueue(track) })
+                add(TvQuickMenuItem(if (liked) "取消收藏" else "加入红心收藏") { actions.favorite(track) })
+                val mv = track.mvId
+                if (!mv.isNullOrBlank()) {
+                    add(TvQuickMenuItem("观看 MV") { actions.mv(track) })
+                }
+            },
+            onDismiss = { menuVisible = false },
+        )
+    }
 
     Row(
         Modifier.fillMaxWidth().onFocusChanged { active = it.hasFocus }.focusGroup(),
@@ -236,6 +257,7 @@ fun TrackRow(
             selected = active || current,
             size = FocusSize.ROW,
             surfaceStyle = if (current) SurfaceStyle.RAISED else SurfaceStyle.QUIET,
+            onLongClick = if (actions != null) ({ menuVisible = true }) else null,
         ) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = TvSpace.MD, vertical = 8.dp),
@@ -310,10 +332,6 @@ fun TrackRow(
                     }
                     .onPreviewKeyEvent {
                         if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        if (it.key == Key.DirectionLeft) {
-                            main.requestFocus()
-                            return@onPreviewKeyEvent true
-                        }
                         val dir = when (it.key) {
                             Key.DirectionUp -> FocusDirection.Up
                             Key.DirectionDown -> FocusDirection.Down

@@ -5,12 +5,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -20,6 +23,10 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.kutv.music.R
+import com.kutv.music.core.model.AlbumDetail
+import com.kutv.music.core.model.ArtistDetail
+import com.kutv.music.core.model.ContentDetail
+import com.kutv.music.core.model.PlaylistDetail
 import com.kutv.music.core.model.Track
 import com.kutv.music.ui.components.TrackRow
 import com.kutv.music.ui.components.TvStatePanel
@@ -34,6 +41,7 @@ internal fun SongList(
     onPlayAll: (() -> Unit)? = null,
     hasMore: Boolean = false,
     focusPlayAllFirst: Boolean = true,
+    headerDetail: ContentDetail? = null,
     play: (Track, List<Track>) -> Unit,
 ) {
     if (tracks.isEmpty() && footer == null) {
@@ -76,10 +84,15 @@ internal fun SongList(
     ) {
         // 页头始终占单个 item，保证定位索引（如 DailySelectionTest 第 30 项）稳定
         item {
-            when {
-                onPlayAll == null -> DetailTitle(title)
-                focusPlayAllFirst -> DailySelectionHeader(title, tracks.size, onPlayAll)
-                else -> CollectionListHeader(title, tracks.size, hasMore, onPlayAll)
+            Column(Modifier.fillMaxWidth()) {
+                if (headerDetail != null) {
+                    DetailHeroBanner(headerDetail)
+                }
+                when {
+                    onPlayAll == null -> DetailTitle(title)
+                    focusPlayAllFirst -> DailySelectionHeader(title, tracks.size, onPlayAll)
+                    else -> CollectionListHeader(title, tracks.size, hasMore, onPlayAll)
+                }
             }
         }
         itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
@@ -173,6 +186,65 @@ private fun CollectionListHeader(title: String, count: Int, hasMore: Boolean, pl
             Icon(painterResource(R.drawable.ic_play), null, Modifier.size(16.dp), tint = glass.onAccent)
             Spacer(Modifier.width(TvSpace.XS))
             Text("播放全部", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun DetailHeroBanner(detail: ContentDetail) {
+    val (metaLine, introLine, circular) = when (detail) {
+        is ArtistDetail -> Triple("歌手精选", detail.summary, true)
+        is AlbumDetail -> Triple(
+            listOf(detail.artist, detail.publishDate).filter(String::isNotBlank).joinToString(" · "),
+            detail.introduction,
+            false,
+        )
+        is PlaylistDetail -> Triple(
+            detail.creator?.nickname?.takeIf(String::isNotBlank)?.let { "创建者：$it" }.orEmpty(),
+            detail.introduction,
+            false,
+        )
+        else -> Triple("", "", false)
+    }
+    if (detail.artworkUrl.isBlank() && metaLine.isBlank() && introLine.isBlank()) return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = TvSpace.XS, vertical = TvSpace.XS)
+            .background(glass.surfaceQuiet, RoundedCornerShape(TvRadius.LG))
+            .padding(TvSpace.MD),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+    ) {
+        if (detail.artworkUrl.isNotBlank()) {
+            AsyncArtwork(
+                url = detail.artworkUrl,
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(if (circular) CircleShape else RoundedCornerShape(TvRadius.MD)),
+            )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
+            if (metaLine.isNotBlank()) {
+                Text(
+                    text = metaLine,
+                    color = glass.accent,
+                    fontSize = TvType.Body,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (introLine.isNotBlank()) {
+                Text(
+                    text = introLine,
+                    color = glass.secondary,
+                    fontSize = TvType.Body,
+                    lineHeight = TvType.BodyLine,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

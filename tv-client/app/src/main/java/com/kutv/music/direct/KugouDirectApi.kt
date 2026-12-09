@@ -53,11 +53,14 @@ class KugouDirectApi(
     private val ensureDeviceRegistered: (suspend () -> Unit)? = null,
     private val homeShelfTimeoutMs: Long = 8_000L,
     private val sessionManager: KugouSessionManager? = null,
+    private val protectedTrackIds: () -> Set<String> = { emptySet() },
+    private val maxBindings: Int = MAX_TRACK_BINDINGS,
 ) : KugouContentGateway, KugouPlaybackGateway {
     init {
         require(homeShelfTimeoutMs in 1..8_000L)
+        require(maxBindings > 0)
     }
-    private val bindings = linkedMapOf<String, Track>()
+    private val bindings = LinkedHashMap<String, Track>(256, 0.75f, true)
 
     private suspend fun <T> withSessionRecovery(block: suspend (KugouCredentials) -> T): T {
         val initial = credentialProvider() ?: throw DirectLoginRequiredException()
@@ -401,7 +404,10 @@ class KugouDirectApi(
 
     fun rememberTracks(tracks: List<Track>): List<Track> = remember(tracks)
 
+    fun clearBindings() = synchronized(bindings) { bindings.clear() }
+
     private fun remember(tracks: List<Track>): List<Track> = tracks.also { items ->
+        val protectedIds = if (items.isNotEmpty()) protectedTrackIds() else emptySet()
         synchronized(bindings) {
             items.forEach { incoming ->
                 val existing = bindings[incoming.id]
@@ -411,6 +417,15 @@ class KugouDirectApi(
                     durationMs = if (incoming.durationMs > 0L) incoming.durationMs else existing.durationMs,
                     mvId = incoming.mvId ?: existing.mvId,
                 )
+            }
+            if (bindings.size > maxBindings) {
+                val iterator = bindings.entries.iterator()
+                while (iterator.hasNext() && bindings.size > maxBindings) {
+                    val entry = iterator.next()
+                    if (entry.key !in protectedIds) {
+                        iterator.remove()
+                    }
+                }
             }
         }
     }
@@ -441,6 +456,7 @@ class KugouDirectApi(
     }
 
     private companion object {
+        const val MAX_TRACK_BINDINGS = 3000
         const val GATEWAY = "https://gateway.kugou.com"
         // Echo's upstream high means Hi-Res; the frozen TV contract uses hires.
         fun normalizePlaybackQuality(value: String) = if (value == "high") "hires" else value

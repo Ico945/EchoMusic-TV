@@ -60,4 +60,48 @@ class UiModelsTest {
             ConnectionState.Error("offline").actions,
         )
     }
+
+    @Test
+    fun playbackHighlightMatchesByIdOrCaseInsensitiveHash() {
+        val highlight = com.kutv.music.ui.theme.PlaybackHighlight(
+            currentTrackId = "100",
+            currentTrackHash = "ABCDEF0123456789ABCDEF0123456789",
+            isPlaying = true,
+        )
+        val sameId = Track("100", "A", emptyList(), "", "", 0, emptyList(), PlaybackSource.Local(""))
+        val sameHashAlias = Track(
+            "999",
+            "A",
+            emptyList(),
+            "",
+            "",
+            0,
+            emptyList(),
+            PlaybackSource.Kugou("999", "abcdef0123456789abcdef0123456789"),
+        )
+        val other = Track(
+            "200",
+            "B",
+            emptyList(),
+            "",
+            "",
+            0,
+            emptyList(),
+            PlaybackSource.Kugou("200", "11111111111111111111111111111111"),
+        )
+        org.junit.Assert.assertTrue(highlight.matches(sameId))
+        org.junit.Assert.assertTrue(highlight.matches(sameHashAlias))
+        org.junit.Assert.assertFalse(highlight.matches(other))
+    }
+
+    @Test
+    fun immersiveKeyTriageSeparatesDpadMediaMenuAndSystemKeys() {
+        assertEquals(ImmersiveKeyDisposition.WAKE_AND_CONSUME, classifyImmersiveKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+        assertEquals(ImmersiveKeyDisposition.WAKE_AND_CONSUME, classifyImmersiveKey(android.view.KeyEvent.KEYCODE_DPAD_UP))
+        assertEquals(ImmersiveKeyDisposition.MEDIA_AND_WAKE, classifyImmersiveKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        assertEquals(ImmersiveKeyDisposition.MEDIA_AND_WAKE, classifyImmersiveKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT))
+        assertEquals(ImmersiveKeyDisposition.EXIT_IMMEDIATELY, classifyImmersiveKey(android.view.KeyEvent.KEYCODE_MENU))
+        assertEquals(ImmersiveKeyDisposition.PASS_THROUGH, classifyImmersiveKey(android.view.KeyEvent.KEYCODE_VOLUME_UP))
+        assertEquals(ImmersiveKeyDisposition.PASS_THROUGH, classifyImmersiveKey(android.view.KeyEvent.KEYCODE_BACK))
+    }
 }

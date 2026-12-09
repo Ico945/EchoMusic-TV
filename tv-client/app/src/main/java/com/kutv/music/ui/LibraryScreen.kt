@@ -189,6 +189,11 @@ internal fun CollectionDetail(
 ) = key(kind, id) {
     // Cards use typed route ids; repository endpoints take the underlying KuGou id.
     val rawId = id.removePrefix(if (kind == ContentKind.ALBUM) "album:" else "playlist:")
+    val headerDetail by produceState<ContentDetail?>(null, kind, rawId) {
+        if (kind == ContentKind.ALBUM || !rawId.startsWith("library_")) {
+            value = withContext(Dispatchers.IO) { repo.detail(kind, rawId) }.getOrNull()
+        }
+    }
     val loadPage: suspend (String?) -> Result<PagedResult<Track>> = { cursor ->
         if (kind == ContentKind.ALBUM) repo.albumTracks(rawId, cursor)
         else repo.playlistTracks(rawId, cursor)
@@ -204,6 +209,7 @@ internal fun CollectionDetail(
             footer = footer,
             onPlayAll = if (onPlayAll != null && tracks.isNotEmpty()) ({ onPlayAll(tracks, continuation) }) else null,
             hasMore = nextCursor != null,
+            headerDetail = headerDetail,
             focusPlayAllFirst = false,
             play = { selected, list -> play(selected, list, continuation) },
         )
@@ -518,7 +524,7 @@ private fun LibraryEntryCard(
         shapeOverride = RoundedCornerShape(TvRadius.LG),
     ) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
+            Modifier.fillMaxWidth().padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
         ) {

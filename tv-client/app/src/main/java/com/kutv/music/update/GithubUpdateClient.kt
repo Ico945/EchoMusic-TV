@@ -36,6 +36,10 @@ class GithubUpdateClient(
     private val client: OkHttpClient = defaultClient,
     private val enforceHostPolicy: Boolean = true,
 ) {
+    private val redirectProbeClient: OkHttpClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
     suspend fun fetchLatestRelease(currentVersionName: String): GithubReleaseInfo {
         val apiUrl = "${apiBaseUrl.trimEnd('/')}/repos/${GithubUpdatePolicy.REPO_OWNER}/${GithubUpdatePolicy.REPO_NAME}/releases/latest"
         val apiRequest = Request.Builder()
@@ -69,7 +73,7 @@ class GithubUpdateClient(
             .get()
             .build()
 
-        return noRedirectClient.newCall(request).awaitResponse().use { response ->
+        return redirectProbeClient.newCall(request).awaitResponse().use { response ->
             val location = response.header("Location")
                 ?: throw IOException("GitHub release redirect missing Location (HTTP ${response.code})")
             val resolved = URI(latestWebUrl).resolve(location).toString()
@@ -183,7 +187,7 @@ class GithubUpdateClient(
                 .header("User-Agent", "EchoMusic-TV-Updater")
                 .get()
                 .build()
-            val response = noRedirectClient.newCall(req).awaitResponse()
+            val response = redirectProbeClient.newCall(req).awaitResponse()
             if (response.code in 300..399) {
                 val location = response.header("Location")
                 response.close()
@@ -279,11 +283,6 @@ class GithubUpdateClient(
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
-            .build()
-
-        val noRedirectClient: OkHttpClient = defaultClient.newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
             .build()
     }
 }

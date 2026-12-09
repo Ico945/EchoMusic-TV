@@ -76,8 +76,17 @@ data class GlassColors(val dark: Boolean) {
 @Immutable
 data class PlaybackHighlight(
     val currentTrackId: String? = null,
+    val currentTrackHash: String? = null,
     val isPlaying: Boolean = false,
-)
+) {
+    fun matches(track: com.kutv.music.core.model.Track): Boolean {
+        if (currentTrackId != null && currentTrackId == track.id) return true
+        val activeHash = currentTrackHash?.takeIf(String::isNotBlank) ?: return false
+        val trackHash = (track.source as? com.kutv.music.core.model.PlaybackSource.Kugou)
+            ?.hash?.takeIf(String::isNotBlank) ?: return false
+        return activeHash.equals(trackHash, ignoreCase = true)
+    }
+}
 
 private val LocalColors = staticCompositionLocalOf { GlassColors(true) }
 val glass: GlassColors @Composable get() = LocalColors.current
@@ -121,12 +130,12 @@ fun LiquidGlassTheme(content: @Composable () -> Unit) {
         LocalAppearance provides appearance,
         LocalSetAppearance provides { choice ->
             appearance = choice
-            prefs.edit().putString("mode", choice.name).commit()
+            prefs.edit().putString("mode", choice.name).apply()
         },
         LocalFontScale provides fontScale,
         LocalSetFontScale provides { choice ->
             fontScale = choice
-            prefs.edit().putString("fontScale", choice.name).commit()
+            prefs.edit().putString("fontScale", choice.name).apply()
         },
         LocalDensity provides scaledDensity,
     ) {
@@ -166,14 +175,26 @@ private fun swatches(pixels: IntArray): List<Color> {
     return if (chosen.isEmpty()) fallback else List(3) { chosen[it % chosen.size] }
 }
 
+private val albumPaletteCache = android.util.LruCache<String, List<Color>>(128)
+
 @Composable
 internal fun albumPalette(artwork: String?): List<Color> {
     val context = LocalContext.current
-    val target by produceState(fallback, artwork) {
-        value = if (artwork.isNullOrBlank()) fallback else withContext(Dispatchers.IO) {
+    val key = artwork?.trim()?.takeIf(String::isNotEmpty)
+    val cached = remember(key) { key?.let(albumPaletteCache::get) }
+    val target by produceState(cached ?: fallback, key) {
+        if (key == null) {
+            value = fallback
+            return@produceState
+        }
+        albumPaletteCache.get(key)?.let {
+            value = it
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
             val result = context.imageLoader.execute(
                 ImageRequest.Builder(context)
-                    .data(artwork)
+                    .data(key)
                     .size(32, 32)
                     .allowHardware(false)
                     .build()
@@ -181,7 +202,9 @@ internal fun albumPalette(artwork: String?): List<Color> {
             val bmp = result.drawable?.toBitmap(32, 32) ?: return@withContext fallback
             val pixels = IntArray(1024)
             bmp.getPixels(pixels, 0, 32, 0, 0, 32, 32)
-            swatches(pixels)
+            swatches(pixels).also { palette ->
+                if (palette !== fallback) albumPaletteCache.put(key, palette)
+            }
         }
     }
     return target

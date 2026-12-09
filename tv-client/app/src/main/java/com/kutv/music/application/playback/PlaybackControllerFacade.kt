@@ -40,6 +40,9 @@ class PlaybackControllerFacade(
     )
     val state: StateFlow<PlayerSnapshot> = mutableState.asStateFlow()
 
+    private val mutablePositionMs = MutableStateFlow(initialPlayerSnapshot.positionMs.coerceAtLeast(0L))
+    val positionMs: StateFlow<Long> = mutablePositionMs.asStateFlow()
+
     private var lyricsJob: Job? = null
     private var lyricsGeneration = 0L
     private var positionJob: Job? = null
@@ -79,6 +82,7 @@ class PlaybackControllerFacade(
             positionJob = scope.launch {
                 while (currentCoroutineContext().isActive) {
                     val position = player.snapshot.positionMs.coerceAtLeast(0L)
+                    mutablePositionMs.value = position
                     mutableState.update { current -> current.copy(positionMs = position) }
                     delay(positionIntervalMs)
                 }
@@ -287,6 +291,7 @@ class PlaybackControllerFacade(
             lyricsJob?.cancel()
         }
         queueCommands.synchronize(snapshot)
+        mutablePositionMs.value = snapshot.positionMs.coerceAtLeast(0L)
         mutableState.update { current ->
             snapshot.toPlayerSnapshot(
                 lyrics = if (nextTrackId == previousTrackId) current.lyrics else emptyList(),

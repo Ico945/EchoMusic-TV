@@ -26,8 +26,8 @@ android {
         applicationId = "com.kutv.music"
         minSdk = 26 // Android 8.0，覆盖绝大多数 TV
         targetSdk = 35
-        versionCode = 31
-        versionName = "0.5.0-native.11"
+        versionCode = 32
+        versionName = "0.5.0-native.12"
         // P1（第十轮）：androidTest 正确 Runner（否则 AndroidJUnit4 测试无法被设备发现/运行）
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -50,6 +50,11 @@ android {
                 keyAlias = signingOption("keyAlias", "KUTV_KEY_ALIAS") ?: "androiddebugkey"
                 keyPassword = signingOption("keyPassword", "KUTV_KEY_PASSWORD") ?: "android"
             } else {
+                val strict = providers.gradleProperty("strictReleaseSigning").orNull?.toBoolean() == true
+                if (strict) {
+                    throw GradleException("strictReleaseSigning=true requires keystore.properties or KUTV_KEYSTORE_PATH")
+                }
+                logger.warn("WARNING: Release signing fell back to debug keystore; configure keystore.properties or KUTV_KEYSTORE_* for production builds.")
                 storeFile = debugConfig.storeFile
                 storePassword = debugConfig.storePassword
                 keyAlias = debugConfig.keyAlias

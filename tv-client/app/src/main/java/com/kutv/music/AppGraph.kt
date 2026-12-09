@@ -27,6 +27,7 @@ import com.kutv.music.direct.KugouDirectApi
 import com.kutv.music.direct.KugouDirectAuth
 import com.kutv.music.direct.KugouHttpClient
 import com.kutv.music.direct.KugouSessionManager
+import com.kutv.music.direct.OkHttpKugouTransport
 import com.kutv.music.direct.SharedPreferencesDirectKeyValueStore
 import com.kutv.music.direct.content.KugouBrowseApi
 import com.kutv.music.direct.content.KugouCommentApi
@@ -79,6 +80,14 @@ object AppGraph {
     lateinit var settingsRepository: TvSettingsRepository
         private set
 
+    val baseOkHttpClient: okhttp3.OkHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
     fun createPlaybackFacade(controller: MediaController, scope: CoroutineScope) = PlaybackControllerFacade(
         player = Media3PlayerPort(controller),
         queueCommands = PlaybackQueueRuntimeCommands(directApi::track),
@@ -102,6 +111,7 @@ object AppGraph {
             val client = KugouHttpClient(
                 deviceProvider = deviceStore::getOrCreate,
                 credentialProvider = credentialStore::loadCredentials,
+                transport = OkHttpKugouTransport(baseOkHttpClient),
             )
             httpClient = client
             val registrar = KugouDeviceRegistrar(deviceStore, client)
@@ -114,6 +124,10 @@ object AppGraph {
                 deviceProvider = deviceStore::getOrCreate,
                 ensureDeviceRegistered = { registrar.ensureRegistered() },
                 sessionManager = sessionManager,
+                protectedTrackIds = {
+                    com.kutv.music.player.PlaybackQueueRuntime.currentSnapshot().queue
+                        .mapTo(HashSet()) { it.id }
+                },
             )
             musicRepository = KugouDirectMusicRepository(
                 gateway = directApi,

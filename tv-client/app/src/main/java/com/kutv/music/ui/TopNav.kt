@@ -66,7 +66,7 @@ internal fun TopNav(
     Box(
         modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .onFocusChanged { if (!it.hasFocus) directional = false }
             .focusGroup()
             .onPreviewKeyEvent {
@@ -117,9 +117,9 @@ internal fun TopNav(
         Row(
             Modifier
                 .align(Alignment.Center)
-                .height(46.dp)
+                .heightIn(min = 46.dp)
                 .glassSurface(pillShape)
-                .padding(horizontal = 5.dp),
+                .padding(horizontal = 5.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(TvSpace.XXS),
         ) {
@@ -130,7 +130,7 @@ internal fun TopNav(
                         onClick = { navigate(item) },
                         modifier = Modifier
                             .widthIn(min = 80.dp)
-                            .height(36.dp)
+                            .heightIn(min = 36.dp)
                             .semantics { this.selected = selected }
                             .onFocusChanged {
                                 if (it.isFocused) hovered = item else if (hovered == item) hovered = null
@@ -194,13 +194,13 @@ internal fun TopNav(
                 GlassAction(
                     onClick = onOpenPlayer,
                     modifier = Modifier
-                        .height(38.dp)
+                        .heightIn(min = 38.dp)
                         .semantics { contentDescription = "打开全屏播放" }
                         .testTag("top-nav-now-playing"),
                     surfaceStyle = SurfaceStyle.GLASS,
                 ) {
                     Row(
-                        Modifier.padding(horizontal = TvSpace.SM),
+                        Modifier.padding(horizontal = TvSpace.SM, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {

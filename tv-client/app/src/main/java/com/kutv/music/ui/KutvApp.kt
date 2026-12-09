@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -37,6 +38,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 @Immutable
@@ -57,7 +60,12 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
     val account = session as? KugouSessionState.LoggedIn
     val facade by model.playback.collectAsStateWithLifecycle()
     val idle = remember { MutableStateFlow(PlayerSnapshot()) }
-    val player by (facade?.state ?: idle).collectAsStateWithLifecycle()
+    val playerFlow = remember(facade) {
+        (facade?.state ?: idle).map { it.copy(positionMs = 0L) }.distinctUntilChanged()
+    }
+    val player by playerFlow.collectAsStateWithLifecycle(
+        initialValue = facade?.state?.value?.copy(positionMs = 0L) ?: PlayerSnapshot(),
+    )
     LifecycleStartEffect(facade, player.currentTrack != null) {
         facade?.setPositionUpdatesRequested(player.currentTrack != null)
         onStopOrDispose { facade?.setPositionUpdatesRequested(false) }
@@ -177,6 +185,16 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
     }
     val shellToastError = exitDeadline == 0L && banner?.isError == true
     val updateState by model.updateState.collectAsStateWithLifecycle()
+    val activeTrack = player.currentTrack
+    val currentTrackHash = remember(activeTrack?.id, activeTrack?.source) {
+        val candidate = (activeTrack?.source as? PlaybackSource.Kugou)?.hash?.takeIf(String::isNotBlank)
+            ?: activeTrack?.id?.let { id ->
+                (model.boundTrack(id)?.source as? PlaybackSource.Kugou)?.hash?.takeIf(String::isNotBlank)
+                    ?: (com.kutv.music.player.PlaybackQueueRuntime.currentSnapshot().queue
+                        .firstOrNull { it.id == id }?.source as? PlaybackSource.Kugou)?.hash
+            }
+        candidate?.takeIf(String::isNotBlank)?.uppercase()
+    }
     CompositionLocalProvider(LocalSongActions provides actions) {
         AppShell(
             focus = focus,
@@ -207,11 +225,15 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
             toastIsError = shellToastError,
             onOpenPlayerFromShortcut = { playerOrigin = focus.current; playerVisible = true },
             updateAvailable = updateState.hasAvailableUpdate,
+            currentTrackHash = currentTrackHash,
+            positionFlow = facade?.positionMs,
+            buffering = player.buffering,
         ) {
             when (data) {
                 DataConnection.STARTING -> LoadingContent()
                 DataConnection.FAILED -> RepositoryErrorContent("本机音乐服务初始化失败", model::retryData)
                 DataConnection.READY -> key(account?.account?.userId) {
+                    val tabStateHolder = rememberSaveableStateHolder()
                     val playTrack: (Track, List<Track>, TrackPageContinuation?) -> Unit = { track, queueTracks, continuation ->
                         if (account == null && track.source is PlaybackSource.Kugou) {
                             model.notifyUser("请先登录酷狗账号后播放")
@@ -229,29 +251,37 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                         }
                     }
                     when (destination) {
-                        TopDestination.HOME, TopDestination.DISCOVER -> key(destination) {
-                            BrowseDestination(
-                                page = destination,
-                                feeds = feeds,
-                                repo = model.content,
-                                play = playTrack,
-                                playAll = playQueue,
-                                tune = { station -> if (account == null) openLogin() else model.playStation(station) },
-                                retry = model::retryBrowse,
-                                current = player.currentTrack,
-                                onResumeCurrent = {
-                                    playerOrigin = focus.current
-                                    playerVisible = true
-                                    if (!player.isPlaying) model.command { setPlaying(true) }
-                                },
-                            )
+                        TopDestination.HOME, TopDestination.DISCOVER -> tabStateHolder.SaveableStateProvider(destination.name) {
+                            key(destination) {
+                                BrowseDestination(
+                                    page = destination,
+                                    feeds = feeds,
+                                    repo = model.content,
+                                    play = playTrack,
+                                    playAll = playQueue,
+                                    tune = { station -> if (account == null) openLogin() else model.playStation(station) },
+                                    retry = model::retryBrowse,
+                                    current = player.currentTrack,
+                                    onResumeCurrent = {
+                                        playerOrigin = focus.current
+                                        playerVisible = true
+                                        if (!player.isPlaying) model.command { setPlaying(true) }
+                                    },
+                                    onPlayPrivateFm = {
+                                        if (account == null) openLogin() else model.playPrivateFm()
+                                    },
+                                )
+                            }
                         }
-                        TopDestination.LIBRARY -> LibraryScreen(model, account?.account, openLogin)
+                        TopDestination.LIBRARY -> tabStateHolder.SaveableStateProvider(destination.name) {
+                            LibraryScreen(model, account?.account, openLogin)
+                        }
                         TopDestination.SEARCH -> RepositorySearchScreen(
                             repository = model.music,
                             content = model.content,
                             onPlay = playTrack,
                             onPlayAll = playQueue,
+                            boundTrack = model::boundTrack,
                         )
                         TopDestination.SETTINGS -> QualitySettings(
                             settings = model.settings,
@@ -322,6 +352,12 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                 suspended = loginVisible || video != null,
                 externalToast = if (video == null && !loginVisible) banner else null,
                 fallbackArtworkUri = current.artworkUri,
+                positionFlow = facade?.positionMs,
+                seekTo = { trackId, targetMs -> model.command { seekTo(trackId, targetMs) } },
+                switchQuality = { quality -> model.command { setQuality(quality) } },
+                shuffleQueue = { model.command { editQueue("shuffle", null) } },
+                removeQueueItem = { item -> model.command { editQueue("remove", item.id) } },
+                clearPendingQueue = { model.command { editQueue("clearPending", null) } },
                 close = {
                     playerVisible = false
                     restoreDock = true

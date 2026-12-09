@@ -27,6 +27,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -176,6 +179,7 @@ internal fun GlassAction(
     material: Boolean = true,
     surfaceStyle: SurfaceStyle? = null,
     shapeOverride: Shape? = null,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val shape = shapeOverride ?: if (size == FocusSize.PILL) pillShape else glassShape
@@ -224,16 +228,54 @@ internal fun GlassAction(
     }
 
     val isolatedRing = resolvedStyle == SurfaceStyle.PURE_LIGHT || (!colors.dark && resolvedStyle == SurfaceStyle.ACCENT)
+    val lightSelectedBorder = if (!colors.dark && selected && !focused && resolvedStyle != SurfaceStyle.ACCENT && resolvedStyle != SurfaceStyle.PURE_LIGHT) {
+        Modifier.border(1.dp, colors.accent.copy(alpha = 0.65f), shape)
+    } else Modifier
+    var longPressConsumed by remember { mutableStateOf(false) }
+    val longPressModifier = if (onLongClick != null) {
+        Modifier.onPreviewKeyEvent { keyEvent ->
+            val isConfirm = keyEvent.key == Key.DirectionCenter ||
+                keyEvent.key == Key.Enter ||
+                keyEvent.key == Key.NumPadEnter
+            if (!isConfirm) return@onPreviewKeyEvent false
+            val native = keyEvent.nativeKeyEvent
+            when (native.action) {
+                android.view.KeyEvent.ACTION_DOWN -> {
+                    if (native.repeatCount == 4) {
+                        longPressConsumed = true
+                        onLongClick()
+                        true
+                    } else if (native.repeatCount > 4 && longPressConsumed) {
+                        true
+                    } else {
+                        false
+                    }
+                }
+                android.view.KeyEvent.ACTION_UP -> {
+                    if (longPressConsumed) {
+                        longPressConsumed = false
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
+    } else Modifier
     Box(
         modifier
+            .then(longPressModifier)
             .focusRequester(anchor)
             .onFocusChanged {
                 focused = it.isFocused
+                if (!it.isFocused) longPressConsumed = false
                 if (it.isFocused) shell?.record(anchor, region)
             }
             .glassFocus(focused, size, shape, isolatedRing = isolatedRing)
             .then(surfaceModifier)
             .then(focusTintModifier)
+            .then(lightSelectedBorder)
             .clip(shape)
             .clickable(
                 remember { MutableInteractionSource() },

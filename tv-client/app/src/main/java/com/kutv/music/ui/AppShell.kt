@@ -17,6 +17,7 @@ import com.kutv.music.ui.theme.LocalPlaybackHighlight
 import com.kutv.music.ui.theme.PlaybackHighlight
 import com.kutv.music.ui.theme.TvSpace
 import com.kutv.music.ui.theme.albumPalette
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 internal fun AppShell(
@@ -40,15 +41,22 @@ internal fun AppShell(
     toastIsError: Boolean = false,
     onOpenPlayerFromShortcut: () -> Unit = onOpenPlayer,
     updateAvailable: Boolean = false,
+    currentTrackHash: String? = null,
+    positionFlow: StateFlow<Long>? = null,
+    buffering: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val showMini = nowPlaying != null && destination != TopDestination.NOW_PLAYING && !loginVisible
     focus.activeTab = tab
     focus.hasMini = showMini
     val palette = albumPalette(nowPlaying?.artworkUri)
-    // 仅绑定低频的 currentTrackId 与 isPlaying，避免每秒进度刷新引起列表重组
-    val playbackHighlight = remember(nowPlaying?.id, isPlaying) {
-        PlaybackHighlight(currentTrackId = nowPlaying?.id, isPlaying = isPlaying)
+    // 仅绑定低频的 currentTrackId / currentTrackHash 与 isPlaying，避免每秒进度刷新引起列表重组
+    val playbackHighlight = remember(nowPlaying?.id, currentTrackHash, isPlaying) {
+        PlaybackHighlight(
+            currentTrackId = nowPlaying?.id,
+            currentTrackHash = currentTrackHash,
+            isPlaying = isPlaying,
+        )
     }
     CompositionLocalProvider(
         LocalShellFocus provides focus,
@@ -133,6 +141,8 @@ internal fun AppShell(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 14.dp),
+                        positionFlow = positionFlow,
+                        buffering = buffering,
                     )
                 }
             }

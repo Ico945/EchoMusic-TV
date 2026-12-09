@@ -175,6 +175,7 @@ class PlaybackControllerFacadeTest {
         assertEquals(initialReads, player.snapshotReads)
         facade.setPositionUpdatesRequested(true)
         awaitCondition { facade.state.value.positionMs == 42_000L }
+        assertEquals(42_000L, facade.positionMs.value)
         assertTrue(player.snapshotReads > initialReads)
         facade.setPositionUpdatesRequested(false)
         val stoppedReads = player.snapshotReads

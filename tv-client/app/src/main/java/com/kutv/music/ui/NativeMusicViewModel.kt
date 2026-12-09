@@ -79,7 +79,7 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
     private val updateController by lazy {
         AppUpdateController(
             appContext = getApplication<Application>().applicationContext,
-            client = GithubUpdateClient(),
+            client = GithubUpdateClient(client = AppGraph.baseOkHttpClient),
             currentVersionName = BuildConfig.VERSION_NAME,
             scope = viewModelScope,
         )
@@ -284,11 +284,23 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun playPrivateFm() {
+        radioJob?.cancel()
+        queueAppendJob?.cancel()
+        radioJob = viewModelScope.launch {
+            if (started) withTimeoutOrNull(AUTH_RESTORE_WAIT_MS) { authRestoreReady.await() }
+            val tracks = withContext(Dispatchers.IO) { content.privateFm() }.getOrNull().orEmpty()
+            if (tracks.isEmpty()) notifyUser("私人漫游暂时不可用，请稍后再试")
+            else command { playQueue(tracks.map(Track::id).distinct(), 0) }
+        }
+    }
+
     fun logout() {
         queueAppendJob?.cancel()
         viewModelScope.launch {
             try {
                 auth.logout()
+                AppGraph.directApi.clearBindings()
                 try {
                     PlaybackQueueRuntime.clear()?.await()
                 } finally {
@@ -332,30 +344,60 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
     val favoriteKeys = liked.asStateFlow()
     private var favoriteOwner: String? = null
     private var loaded = false
+    private var favoritesJob: Job? = null
+    private var favoritesFirstPage: CompletableDeferred<Boolean>? = null
     private val favoriteLock = kotlinx.coroutines.sync.Mutex()
     private val updating = mutableSetOf<Pair<String, String>>()
 
     suspend fun loadFavorites(user: String?) {
-        if (favoriteOwner != user) {
-            favoriteOwner = user
-            loaded = false
-            liked.value = null
-            addedFavorites.value = emptyList()
+        val ready = favoriteLock.withLock {
+            if (favoriteOwner != user) {
+                favoritesJob?.cancel()
+                favoritesJob = null
+                favoritesFirstPage?.complete(false)
+                favoritesFirstPage = null
+                favoriteOwner = user
+                loaded = false
+                liked.value = null
+                addedFavorites.value = emptyList()
+            }
+            if (user == null || loaded) return
+            val existingReady = favoritesFirstPage
+            if (favoritesJob?.isActive == true && existingReady != null) {
+                existingReady
+            } else {
+                val firstPageGate = CompletableDeferred<Boolean>()
+                favoritesFirstPage = firstPageGate
+                favoritesJob = viewModelScope.launch {
+                    val seen = mutableSetOf<String?>()
+                    var cursor: String? = null
+                    var firstPageDone = false
+                    try {
+                        do {
+                            if (!seen.add(cursor)) break
+                            val page = withContext(Dispatchers.IO) {
+                                content.librarySection(LibrarySection.FAVORITE_SONGS, cursor)
+                            }.getOrNull() ?: break
+                            val pageIds = page.items.map { boundTrack(it.id)?.favoriteKey() ?: it.id }
+                            if (favoriteOwner == user) {
+                                liked.update { prev -> prev.orEmpty() + pageIds }
+                                loaded = true
+                                if (!firstPageDone) {
+                                    firstPageDone = true
+                                    firstPageGate.complete(true)
+                                }
+                            }
+                            cursor = page.nextCursor
+                        } while (cursor != null && favoriteOwner == user)
+                        if (!firstPageDone) firstPageGate.complete(false)
+                    } finally {
+                        if (!firstPageGate.isCompleted) firstPageGate.complete(false)
+                    }
+                }
+                firstPageGate
+            }
         }
-        if (user == null) return
-        favoriteLock.withLock {
-            if (loaded || favoriteOwner != user) return
-            val ids = mutableSetOf<String>()
-            val seen = mutableSetOf<String?>()
-            var cursor: String? = null
-            do {
-                if (!seen.add(cursor)) return
-                val page = withContext(Dispatchers.IO) { content.librarySection(LibrarySection.FAVORITE_SONGS, cursor) }.getOrNull() ?: return
-                ids.addAll(page.items.map { boundTrack(it.id)?.favoriteKey() ?: it.id })
-                cursor = page.nextCursor
-            } while (cursor != null && favoriteOwner == user)
-            if (favoriteOwner == user) { liked.value = ids; loaded = true }
-        }
+        ready.await()
     }
 
     fun toggleFavorite(track: Track, user: String) {
@@ -392,6 +434,8 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
                 android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> { -> setPlaying(false) }
                 android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { -> next() }
                 android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { -> previous() }
+                android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { -> seekBy(15_000L) }
+                android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> { -> seekBy(-15_000L) }
                 else -> return false
             }
         if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) command(command)

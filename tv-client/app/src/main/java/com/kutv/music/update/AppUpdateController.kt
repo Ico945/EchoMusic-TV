@@ -185,8 +185,7 @@ class AppUpdateController(
                 )
             }
             is ApkInstallOutcome.Failed -> {
-                val nextRelease = if (apkFile.isFile) release else release
-                mutableState.value = UpdateUiState.Error(outcome.message, nextRelease)
+                mutableState.value = UpdateUiState.Error(outcome.message, release)
                 onNotify(outcome.message)
             }
         }

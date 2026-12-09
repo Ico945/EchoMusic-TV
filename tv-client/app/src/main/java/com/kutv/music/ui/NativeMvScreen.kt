@@ -1,6 +1,6 @@
 package com.kutv.music.ui
 
-import android.view.TextureView
+import android.view.SurfaceView
 import android.view.KeyEvent as RemoteKey
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -48,6 +48,8 @@ internal fun NativeMvScreen(
     close: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var switchingQuality by remember { mutableStateOf(false) }
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
             setAudioAttributes(
@@ -267,15 +269,15 @@ internal fun NativeMvScreen(
                 val width = minOf(maxWidth, maxHeight * aspect)
                 AndroidView(
                     factory = {
-                        TextureView(it).apply {
+                        SurfaceView(it).apply {
                             isFocusable = false
-                            player.setVideoTextureView(this)
+                            player.setVideoSurfaceView(this)
                         }
                     },
                     modifier = Modifier
                         .size(width, width / aspect)
                         .then(if (firstFrame && playing) Modifier.testTag("mv-playing-frame") else Modifier),
-                    onRelease = { player.clearVideoTextureView(it) },
+                    onRelease = { player.clearVideoSurfaceView(it) },
                 )
             }
 
@@ -498,6 +500,42 @@ internal fun NativeMvScreen(
                                     fontSize = TvType.Title,
                                     fontWeight = FontWeight.SemiBold,
                                 )
+                            }
+                            if (firstFrame) {
+                                val nextSd = !standardDefinition
+                                GlassButton(
+                                    onClick = {
+                                        if (!switchingQuality) {
+                                            switchingQuality = true
+                                            touch++
+                                            scope.launch {
+                                                try {
+                                                    val targetQuality = if (nextSd) "sd" else "hd"
+                                                    val res = controller.setQuality(targetQuality)
+                                                    if (res.optBoolean("accepted")) {
+                                                        standardDefinition = nextSd
+                                                        showMvToast(if (nextSd) "已切换为 SD 标清" else "已切换为 HD 高清")
+                                                    } else {
+                                                        showMvToast("当前清晰度暂不可用", isError = true)
+                                                    }
+                                                } finally {
+                                                    switchingQuality = false
+                                                }
+                                            }
+                                        }
+                                    },
+                                    emphasis = ButtonEmphasis.SECONDARY,
+                                ) {
+                                    Text(
+                                        text = when {
+                                            switchingQuality -> "切换中…"
+                                            standardDefinition -> "切至高清"
+                                            else -> "切至标清"
+                                        },
+                                        fontSize = TvType.Title,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
                             }
                         }
                     }

@@ -318,4 +318,39 @@ class KugouDirectApiPlaybackTest {
         assertEquals(1, lines.size)
         assertEquals("Hello EchoMusic", lines.first().text)
     }
+
+    @Test
+    fun `track bindings evict oldest unprotected entries above maxBindings and clear on logout`() {
+        val store = MemoryKugouCredentialStore()
+        val device = KugouDeviceIdentity("a".repeat(32), "b".repeat(32), "uuid", "dfid")
+        val http = KugouHttpClient(
+            deviceProvider = { device },
+            credentialProvider = store::loadCredentials,
+            transport = KugouTransport { KugouRawResponse(200, """{"status":1}""") },
+        )
+        val api = KugouDirectApi(
+            executor = http,
+            credentialProvider = store::loadCredentials,
+            deviceProvider = { device },
+            protectedTrackIds = { setOf("t-1") },
+            maxBindings = 2,
+        )
+        fun mk(id: String) = com.kutv.music.core.model.Track(
+            id = id,
+            title = "Song $id",
+            artists = listOf("Artist"),
+            album = "Album",
+            artworkUri = "",
+            durationMs = 10_000L,
+            qualities = listOf("128"),
+            source = com.kutv.music.core.model.PlaybackSource.Kugou(id, id),
+        )
+        api.rememberTracks(listOf(mk("t-1"), mk("t-2"), mk("t-3")))
+        org.junit.Assert.assertNotNull(api.track("t-1"))
+        org.junit.Assert.assertNull(api.track("t-2"))
+        org.junit.Assert.assertNotNull(api.track("t-3"))
+        api.clearBindings()
+        org.junit.Assert.assertNull(api.track("t-1"))
+        org.junit.Assert.assertNull(api.track("t-3"))
+    }
 }

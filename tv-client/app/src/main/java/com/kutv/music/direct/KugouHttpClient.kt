@@ -68,18 +68,37 @@ fun interface KugouRawRequestExecutor {
     suspend fun executeRaw(request: KugouRequest): KugouRawResponse
 }
 
-class OkHttpKugouTransport : KugouTransport {
+class OkHttpKugouTransport(
+    baseClient: OkHttpClient = sharedDefaultBaseClient,
+) : KugouTransport {
+    private val defaultTimedClient: OkHttpClient = baseClient.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .connectTimeout(DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .readTimeout(DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .writeTimeout(DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .build()
+
     override suspend fun execute(request: KugouRawRequest): KugouRawResponse = suspendCancellableCoroutine { continuation ->
         val bytes = request.bodyBytes ?: request.body?.toByteArray(Charsets.UTF_8)
             ?: if (request.method in setOf("POST", "PUT", "PATCH", "PROPPATCH", "REPORT")) ByteArray(0) else null
         // Keep the signed body bytes and explicit Content-Type unchanged.
         val builder = Request.Builder().url(request.url).method(request.method, bytes?.toRequestBody())
         request.headers.forEach { (key, value) -> builder.header(key, value) }
-        val call = client.newBuilder()
-            .connectTimeout(request.connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .readTimeout(request.readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .writeTimeout(request.readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .build().newCall(builder.build())
+        val activeClient = if (
+            request.connectTimeoutMs.toLong() == DEFAULT_TIMEOUT_MS &&
+            request.readTimeoutMs.toLong() == DEFAULT_TIMEOUT_MS
+        ) {
+            defaultTimedClient
+        } else {
+            defaultTimedClient.newBuilder()
+                .connectTimeout(request.connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .readTimeout(request.readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .writeTimeout(request.readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .build()
+        }
+        val call = activeClient.newCall(builder.build())
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, error: IOException) {
@@ -101,11 +120,8 @@ class OkHttpKugouTransport : KugouTransport {
     }
 
     private companion object {
-        val client = OkHttpClient.Builder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            .build()
+        const val DEFAULT_TIMEOUT_MS = 10_000L
+        val sharedDefaultBaseClient: OkHttpClient = OkHttpClient.Builder().build()
     }
 }
 

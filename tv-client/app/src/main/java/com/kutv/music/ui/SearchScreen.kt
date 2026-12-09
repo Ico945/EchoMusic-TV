@@ -1,14 +1,19 @@
 package com.kutv.music.ui
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -34,6 +39,7 @@ import com.kutv.music.ui.components.TrackRow
 import com.kutv.music.ui.components.TvStatePanel
 import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.delay
+import org.json.JSONArray
 
 @Composable
 internal fun RepositorySearchScreen(
@@ -41,12 +47,26 @@ internal fun RepositorySearchScreen(
     content: TvContentRepository,
     onPlay: (Track, List<Track>, TrackPageContinuation?) -> Unit,
     onPlayAll: (List<Track>, TrackPageContinuation?) -> Unit = { _, _ -> },
+    boundTrack: (String) -> Track? = { null },
 ) {
+    val context = LocalContext.current
+    val historyPrefs = remember { context.getSharedPreferences("search-history", Context.MODE_PRIVATE) }
+    var searchHistory by remember { mutableStateOf(loadSearchHistory(historyPrefs)) }
+    fun recordHistory(keyword: String) {
+        val clean = keyword.trim()
+        if (clean.isEmpty()) return
+        val updated = (listOf(clean) + searchHistory.filterNot { it == clean }).take(8)
+        searchHistory = updated
+        saveSearchHistory(historyPrefs, updated)
+    }
+
     var query by rememberSaveable { mutableStateOf("") }
     var term by remember { mutableStateOf(query) }
     var category by rememberSaveable { mutableStateOf(SearchCategory.SONG) }
     var collection by rememberSaveable { mutableStateOf<String?>(null) }
     var title by rememberSaveable { mutableStateOf("") }
+    var originCardId by rememberSaveable { mutableStateOf("") }
+    var returningFromCollection by rememberSaveable { mutableStateOf(false) }
     val focus = LocalShellFocus.current
     var editing by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
@@ -61,7 +81,11 @@ internal fun RepositorySearchScreen(
         delay(300)
         term = query.trim()
     }
-    LaunchedEffect(collection) { if (collection == null) first.requestFocus() }
+    LaunchedEffect(collection) {
+        if (collection == null && !returningFromCollection) {
+            first.requestFocus()
+        }
+    }
     LaunchedEffect(editing) {
         if (editing) {
             field.requestFocus()
@@ -72,11 +96,17 @@ internal fun RepositorySearchScreen(
     fun finishEdit() {
         ime?.hide()
         editing = false
+        recordHistory(query)
         first.requestFocus()
     }
 
     BackHandler(enabled = editing || collection != null) {
-        if (editing) finishEdit() else collection = null
+        if (editing) {
+            finishEdit()
+        } else {
+            returningFromCollection = originCardId.isNotBlank()
+            collection = null
+        }
     }
 
     if (collection != null) {
@@ -113,7 +143,7 @@ internal fun RepositorySearchScreen(
     ) {
         // 左侧遥控器极简键盘区
         Column(
-            Modifier.weight(0.84f).padding(horizontal = TvSpace.XS),
+            Modifier.weight(0.84f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = TvSpace.XS),
             verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
         ) {
             Text(
@@ -131,7 +161,7 @@ internal fun RepositorySearchScreen(
                     onValueChange = { query = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
+                        .heightIn(min = 40.dp)
                         .focusRequester(field)
                         .quietSurface(RoundedCornerShape(TvRadius.MD), selected = true)
                         .padding(horizontal = TvSpace.SM, vertical = 9.dp),
@@ -146,14 +176,14 @@ internal fun RepositorySearchScreen(
                     onClick = { editing = true },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
+                        .heightIn(min = 40.dp)
                         .contentEdges(first = true, entry = false),
                     size = FocusSize.ROW,
                     surfaceStyle = SurfaceStyle.RAISED,
                     shapeOverride = RoundedCornerShape(TvRadius.MD),
                 ) {
                     Box(
-                        Modifier.fillMaxSize().padding(horizontal = TvSpace.SM),
+                        Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM, vertical = 9.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         Text(
@@ -167,36 +197,42 @@ internal fun RepositorySearchScreen(
                 }
             }
 
-            // 7 列网格键盘：静默无白框，保持首焦在 key-A
+            // 7 列网格键盘：固定 4 行高度避免切换 ABC/123 时下方区域跳动，首焦保持在 key-A
             val keys = if (digits) "1234567890" else "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-            keys.chunked(7).forEachIndexed { row, letters ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    letters.forEachIndexed { column, ch ->
-                        GlassAction(
-                            onClick = { query += ch.lowercaseChar() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(35.dp)
-                                .then(if (row == 0 && column == 0) Modifier.focusRequester(first) else Modifier)
-                                .contentEdges(first = false, entry = row == 0 && column == 0)
-                                .testTag("key-$ch"),
-                            size = FocusSize.ROW,
-                            surfaceStyle = SurfaceStyle.QUIET,
-                            shapeOverride = RoundedCornerShape(TvRadius.SM),
-                        ) {
-                            Text(
-                                text = ch.toString(),
-                                color = glass.ink,
-                                fontSize = TvType.Title,
-                                fontWeight = FontWeight.Medium,
-                            )
+            val rows = keys.chunked(7)
+            for (row in 0 until 4) {
+                val letters = rows.getOrNull(row).orEmpty()
+                if (letters.isEmpty()) {
+                    Spacer(Modifier.heightIn(min = 35.dp))
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        letters.forEachIndexed { column, ch ->
+                            GlassAction(
+                                onClick = { query += ch.lowercaseChar() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 35.dp)
+                                    .then(if (row == 0 && column == 0) Modifier.focusRequester(first) else Modifier)
+                                    .contentEdges(first = false, entry = row == 0 && column == 0)
+                                    .testTag("key-$ch"),
+                                size = FocusSize.ROW,
+                                surfaceStyle = SurfaceStyle.QUIET,
+                                shapeOverride = RoundedCornerShape(TvRadius.SM),
+                            ) {
+                                Text(
+                                    text = ch.toString(),
+                                    color = glass.ink,
+                                    fontSize = TvType.Title,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                         }
+                        repeat(7 - letters.length) { Spacer(Modifier.weight(1f)) }
                     }
-                    repeat(7 - letters.length) { Spacer(Modifier.weight(1f)) }
                 }
             }
 
-            // 功能键行（无热搜时承接 last = true 直达 MiniPlayer）
+            // 功能键行（无热搜与历史时承接 last = true 直达 MiniPlayer）
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val actions = listOf(
                     (if (digits) "ABC" else "123") to { digits = !digits },
@@ -209,8 +245,8 @@ internal fun RepositorySearchScreen(
                         onClick = act,
                         modifier = Modifier
                             .weight(1f)
-                            .height(34.dp)
-                            .then(if (hot.isEmpty()) Modifier.contentEdges(last = true) else Modifier),
+                            .heightIn(min = 34.dp)
+                            .then(if (hot.isEmpty() && searchHistory.isEmpty()) Modifier.contentEdges(last = true) else Modifier),
                         size = FocusSize.ROW,
                         surfaceStyle = SurfaceStyle.RAISED,
                         shapeOverride = RoundedCornerShape(TvRadius.SM),
@@ -221,6 +257,62 @@ internal fun RepositorySearchScreen(
                             fontSize = TvType.Body,
                             fontWeight = FontWeight.Medium,
                         )
+                    }
+                }
+            }
+
+            if (searchHistory.isNotEmpty()) {
+                Spacer(Modifier.height(TvSpace.XXS))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "最近搜索",
+                        color = glass.secondary,
+                        fontSize = TvType.Body,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    GlassAction(
+                        onClick = {
+                            searchHistory = emptyList()
+                            saveSearchHistory(historyPrefs, emptyList())
+                        },
+                        modifier = Modifier.heightIn(min = 26.dp),
+                        surfaceStyle = SurfaceStyle.NONE,
+                        shapeOverride = pillShape,
+                    ) {
+                        Text(
+                            text = "清空",
+                            color = glass.tertiary,
+                            fontSize = TvType.Body,
+                            modifier = Modifier.padding(horizontal = TvSpace.XS),
+                        )
+                    }
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(searchHistory, key = { it }) { item ->
+                        GlassAction(
+                            onClick = { query = item },
+                            modifier = Modifier
+                                .heightIn(min = 34.dp)
+                                .then(if (hot.isEmpty()) Modifier.contentEdges(last = true) else Modifier),
+                            size = FocusSize.ROW,
+                            surfaceStyle = SurfaceStyle.QUIET,
+                            shapeOverride = pillShape,
+                        ) {
+                            Text(
+                                text = item,
+                                modifier = Modifier.padding(horizontal = TvSpace.SM),
+                                color = glass.ink,
+                                fontSize = TvType.Body,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -239,7 +331,7 @@ internal fun RepositorySearchScreen(
                             onClick = { query = word },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(36.dp)
+                                .heightIn(min = 36.dp)
                                 .contentEdges(last = true),
                             size = FocusSize.ROW,
                             surfaceStyle = SurfaceStyle.QUIET,
@@ -273,7 +365,7 @@ internal fun RepositorySearchScreen(
                         onClick = { category = type },
                         modifier = Modifier
                             .widthIn(min = 78.dp)
-                            .height(38.dp)
+                            .heightIn(min = 38.dp)
                             .contentEdges(first = true, entry = false)
                             .semantics { selected = active },
                         selected = active,
@@ -308,17 +400,31 @@ internal fun RepositorySearchScreen(
                 )
             } else key(term, category) {
                 if (category == SearchCategory.SONG) {
-                    RepositoryContent(
-                        load = { repository.search(term) },
-                        loading = { TrackListSkeleton(rows = 5) },
-                    ) { songs ->
-                        if (songs.isEmpty()) {
+                    val loadSongPage: suspend (String?) -> Result<PagedResult<Track>> = { cursor ->
+                        content.search(term, SearchCategory.SONG, cursor).map { cardPage ->
+                            val pageTracks = cardPage.items.mapNotNull { card -> boundTrack(card.id) }
+                            PagedResult(
+                                items = pageTracks,
+                                nextCursor = cardPage.nextCursor,
+                                total = cardPage.total,
+                                librarySync = cardPage.librarySync,
+                            )
+                        }
+                    }
+                    PagedContentWithCursor(
+                        load = loadSongPage,
+                        id = Track::id,
+                    ) { songs, nextCursor, footer ->
+                        if (songs.isEmpty() && footer == null) {
                             TvStatePanel(
                                 iconRes = R.drawable.ic_nav_search,
                                 title = "没有找到匹配歌曲",
                                 message = "试试换个歌名、歌手或拼音首字母",
                             )
+                        } else if (songs.isEmpty() && footer != null) {
+                            Box(Modifier.fillMaxSize()) { footer() }
                         } else {
+                            val continuation = nextCursor?.let { TrackPageContinuation(it, loadSongPage) }
                             LazyColumn(
                                 Modifier.fillMaxSize().fadingListEdges(),
                                 contentPadding = browsePadding(),
@@ -328,10 +434,14 @@ internal fun RepositorySearchScreen(
                                     TrackRow(
                                         index = i,
                                         track = t,
-                                        onClick = { onPlay(t, songs, null) },
-                                        modifier = Modifier.contentEdges(last = i == songs.lastIndex),
+                                        onClick = {
+                                            recordHistory(term)
+                                            onPlay(t, songs, continuation)
+                                        },
+                                        modifier = Modifier.contentEdges(last = i == songs.lastIndex && footer == null),
                                     )
                                 }
+                                if (footer != null) item { footer() }
                             }
                         }
                     }
@@ -341,16 +451,39 @@ internal fun RepositorySearchScreen(
                         CollectionGrid(
                             cards = cards,
                             open = { c ->
+                                recordHistory(term)
+                                originCardId = c.id
+                                returningFromCollection = false
                                 collection = c.detailId ?: c.id
                                 title = c.title
                                 focus?.pendingEntry = true
                             },
                             footer = footer,
                             emptyMessage = emptyText,
+                            restoreCardId = originCardId.takeIf { returningFromCollection && it.isNotBlank() },
+                            onRestoreConsumed = { returningFromCollection = false },
                         )
                     }
                 }
             }
         }
     }
+}
+
+private fun loadSearchHistory(prefs: android.content.SharedPreferences): List<String> {
+    val raw = prefs.getString("recent_queries", null) ?: return emptyList()
+    return runCatching {
+        val array = JSONArray(raw)
+        buildList {
+            for (i in 0 until array.length()) {
+                array.optString(i).trim().takeIf(String::isNotEmpty)?.let(::add)
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun saveSearchHistory(prefs: android.content.SharedPreferences, items: List<String>) {
+    val array = JSONArray()
+    items.forEach { array.put(it) }
+    prefs.edit().putString("recent_queries", array.toString()).apply()
 }

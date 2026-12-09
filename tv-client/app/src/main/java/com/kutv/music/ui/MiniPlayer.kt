@@ -1,13 +1,17 @@
 package com.kutv.music.ui
 
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -15,12 +19,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.kutv.music.R
 import com.kutv.music.core.model.Track
 import com.kutv.music.ui.components.EqualizerBars
 import com.kutv.music.ui.theme.*
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 internal fun MiniPlayer(
@@ -34,12 +40,14 @@ internal fun MiniPlayer(
     onOpenPlayer: () -> Unit,
     focus: ShellFocus,
     modifier: Modifier = Modifier,
+    positionFlow: StateFlow<Long>? = null,
+    buffering: Boolean = false,
 ) {
     Row(
         modifier
             .fillMaxWidth(0.84f)
             .widthIn(max = 880.dp)
-            .height(62.dp)
+            .heightIn(min = 62.dp)
             .glassSurface(pillShape, selected = true)
             .onPreviewKeyEvent {
                 if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionUp) {
@@ -47,7 +55,7 @@ internal fun MiniPlayer(
                     true
                 } else false
             }
-            .padding(horizontal = TvSpace.SM),
+            .padding(horizontal = TvSpace.SM, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TvSpace.XS),
     ) {
@@ -55,7 +63,7 @@ internal fun MiniPlayer(
             onClick = onOpenPlayer,
             modifier = Modifier
                 .weight(1f)
-                .height(48.dp)
+                .heightIn(min = 48.dp)
                 .focusRequester(focus.mini)
                 .testTag("mini-player"),
             surfaceStyle = SurfaceStyle.NONE,
@@ -87,7 +95,14 @@ internal fun MiniPlayer(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (isPlaying) {
+                        if (buffering) {
+                            Text(
+                                text = "缓冲中",
+                                color = glass.accent,
+                                fontSize = TvType.Body,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        } else if (isPlaying) {
                             EqualizerBars(active = true, color = glass.accent)
                         }
                     }
@@ -100,27 +115,11 @@ internal fun MiniPlayer(
                     )
                 }
                 Spacer(Modifier.width(TvSpace.MD))
-                Box(
-                    Modifier
-                        .weight(0.68f)
-                        .height(3.dp)
-                        .background(glass.hairline, pillShape)
-                ) {
-                    val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-                    Box(
-                        Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(fraction)
-                            .background(glass.accent, pillShape)
-                    )
-                }
-                Spacer(Modifier.width(TvSpace.XS))
-                Text(
-                    text = "${clockTime(positionMs)} / ${clockTime(durationMs)}",
-                    color = glass.secondary,
-                    fontSize = TvType.NumericMeta,
-                    style = TvType.TabularStyle,
-                    maxLines = 1,
+                MiniPlayerProgress(
+                    fallbackPositionMs = positionMs,
+                    positionFlow = positionFlow,
+                    durationMs = durationMs,
+                    modifier = Modifier.weight(0.68f),
                 )
             }
         }
@@ -130,9 +129,45 @@ internal fun MiniPlayer(
             icon = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
             action = onTogglePlay,
             primary = true,
+            buffering = buffering,
         )
         TransportIcon("下一首", R.drawable.ic_next, onNext)
     }
+}
+
+@Composable
+private fun RowScope.MiniPlayerProgress(
+    fallbackPositionMs: Long,
+    positionFlow: StateFlow<Long>?,
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val activePos = if (positionFlow != null) {
+        positionFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackPositionMs
+    }
+    Box(
+        modifier
+            .height(3.dp)
+            .background(glass.hairline, pillShape)
+    ) {
+        val fraction = if (durationMs > 0) (activePos.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(fraction)
+                .background(glass.accent, pillShape)
+        )
+    }
+    Spacer(Modifier.width(TvSpace.XS))
+    Text(
+        text = "${clockTime(activePos)} / ${clockTime(durationMs)}",
+        color = glass.secondary,
+        fontSize = TvType.NumericMeta,
+        style = TvType.TabularStyle,
+        maxLines = 1,
+    )
 }
 
 @Composable
@@ -141,10 +176,20 @@ private fun TransportIcon(
     icon: Int,
     action: () -> Unit,
     primary: Boolean = false,
+    buffering: Boolean = false,
 ) {
+    val pulse = if (primary && buffering) {
+        val transition = rememberInfiniteTransition(label = "mini-buffer")
+        transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.55f,
+            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+            label = "mini-buffer-alpha",
+        ).value
+    } else 1f
     GlassAction(
         onClick = action,
-        modifier = Modifier.size(38.dp),
+        modifier = Modifier.size(38.dp).graphicsLayer { alpha = pulse },
         surfaceStyle = if (primary) SurfaceStyle.PURE_LIGHT else SurfaceStyle.QUIET,
     ) {
         Icon(

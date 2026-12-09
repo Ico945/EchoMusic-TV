@@ -33,6 +33,8 @@ import com.kutv.music.ui.components.HomeHeroSkeleton
 import com.kutv.music.ui.components.MediaPosterCard
 import com.kutv.music.ui.components.MusicArtworkCard
 import com.kutv.music.ui.components.PosterShelfSkeleton
+import com.kutv.music.ui.components.TvQuickActionDialog
+import com.kutv.music.ui.components.TvQuickMenuItem
 import com.kutv.music.ui.components.TvStatePanel
 import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +54,7 @@ internal fun BrowseDestination(
     retry: () -> Unit,
     current: Track?,
     onResumeCurrent: () -> Unit = {},
+    onPlayPrivateFm: () -> Unit = {},
 ) {
     var detail by rememberSaveable { mutableStateOf<Detail?>(null) }
     var id by rememberSaveable { mutableStateOf("") }
@@ -85,6 +88,12 @@ internal fun BrowseDestination(
             focusPlayAllFirst = true,
         )
         Detail.CHART, Detail.ARTIST -> key(id) {
+            val isArtist = detail == Detail.ARTIST
+            val artistDetail by produceState<ContentDetail?>(null, isArtist, id) {
+                if (isArtist) {
+                    value = withContext(Dispatchers.IO) { repo.detail(ContentKind.ARTIST, id) }.getOrNull()
+                }
+            }
             val loadPage: suspend (String?) -> Result<PagedResult<Track>> = { cursor ->
                 if (detail == Detail.CHART) repo.ranking(id, cursor)
                 else repo.artistTracks(id.removePrefix("artist:"), cursor)
@@ -100,6 +109,7 @@ internal fun BrowseDestination(
                     footer = footer,
                     onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks, continuation) }) else null,
                     hasMore = nextCursor != null,
+                    headerDetail = artistDetail,
                     play = { selected, list -> play(selected, list, continuation) },
                     focusPlayAllFirst = false,
                 )
@@ -108,6 +118,10 @@ internal fun BrowseDestination(
         Detail.PLAYLIST, Detail.ALBUM -> key(detail, id) {
             val isAlbum = detail == Detail.ALBUM
             val rawId = id.removePrefix(if (isAlbum) "album:" else "playlist:")
+            val detailKind = if (isAlbum) ContentKind.ALBUM else ContentKind.PLAYLIST
+            val headerDetail by produceState<ContentDetail?>(null, detailKind, rawId) {
+                value = withContext(Dispatchers.IO) { repo.detail(detailKind, rawId) }.getOrNull()
+            }
             val loadPage: suspend (String?) -> Result<PagedResult<Track>> = { cursor ->
                 if (isAlbum) repo.albumTracks(rawId, cursor)
                 else repo.playlistTracks(rawId, cursor)
@@ -123,6 +137,7 @@ internal fun BrowseDestination(
                     footer = footer,
                     onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks, continuation) }) else null,
                     hasMore = nextCursor != null,
+                    headerDetail = headerDetail,
                     play = { selected, list -> play(selected, list, continuation) },
                     focusPlayAllFirst = false,
                 )
@@ -154,7 +169,7 @@ internal fun BrowseDestination(
                 )
             }
             if (page == TopDestination.HOME) {
-                HomeGallery(feeds, { t, q -> play(t, q, null) }, tune, select, anchor, retry, current, onResumeCurrent) {
+                HomeGallery(feeds, { t, q -> play(t, q, null) }, tune, select, anchor, retry, current, onResumeCurrent, onPlayPrivateFm) {
                     open(Detail.DAILY, "daily", "每日精选", "daily-hero")
                 }
             } else {
@@ -213,6 +228,7 @@ private fun HomeGallery(
     retry: () -> Unit,
     current: Track?,
     onResumeCurrent: () -> Unit,
+    onPlayPrivateFm: () -> Unit,
     openDaily: () -> Unit,
 ) {
     val home = feeds.home
@@ -317,8 +333,15 @@ private fun HomeGallery(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
                     val recent = current ?: historyTracks.firstOrNull()
                     val quick = recent ?: newSongs.firstOrNull() ?: first
+                    val quickArtist = quick.artists.joinToString(" · ").takeIf(String::isNotBlank)
+                    val quickLabel = when {
+                        recent != null && quickArtist != null -> "继续收听 · $quickArtist"
+                        recent != null -> "继续收听"
+                        quickArtist != null -> "新声速听 · $quickArtist"
+                        else -> "新声速听"
+                    }
                     QuickCard(
-                        label = if (recent != null) "继续收听" else "新声速听",
+                        label = quickLabel,
                         title = quick.displayTitle(),
                         image = quick.artworkUri,
                         modifier = Modifier.height(quickHeight).contentEdges(first = true, entry = false),
@@ -375,10 +398,17 @@ private fun HomeGallery(
         } else if (albums.isNotEmpty()) item("albums") {
             CardShelf("新声首发", albums, "home-album", daily.isEmpty() && lists.isEmpty(), anchor, open)
         }
-        if (stations.isNotEmpty()) item("stations") {
-            RadioShelf(stations, tune, daily.isEmpty() && lists.isEmpty() && albums.isEmpty() && newSongs.isEmpty())
+        val hasAnyContent = daily.isNotEmpty() || lists.isNotEmpty() || albums.isNotEmpty() || stations.isNotEmpty() || newSongs.isNotEmpty()
+        if (stations.isNotEmpty() || hasAnyContent) item("stations") {
+            RadioShelf(
+                stations = stations,
+                tune = tune,
+                first = daily.isEmpty() && lists.isEmpty() && albums.isEmpty() && newSongs.isEmpty(),
+                onPlayPrivateFm = onPlayPrivateFm,
+                firstHeroArt = daily.firstOrNull()?.artworkUri.orEmpty(),
+            )
         }
-        if (daily.isEmpty() && lists.isEmpty() && albums.isEmpty() && stations.isEmpty() && newSongs.isEmpty()) item {
+        if (!hasAnyContent) item {
             FeedStatus(feeds.homeReady && feeds.galleryReady && feeds.radioReady, retry)
         }
     }
@@ -393,7 +423,7 @@ private fun QuickCard(label: String, title: String, image: String, modifier: Mod
         surfaceStyle = SurfaceStyle.QUIET,
     ) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
+            Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AsyncArtwork(image, Modifier.size(50.dp).clip(RoundedCornerShape(TvRadius.SM)))
@@ -482,7 +512,7 @@ private fun DiscoveryGallery(
                         surfaceStyle = SurfaceStyle.QUIET,
                     ) {
                         Column(Modifier.fillMaxWidth()) {
-                            Box(Modifier.fillMaxWidth().height(100.dp)) {
+                            Box(Modifier.fillMaxWidth().height(126.dp)) {
                                 AsyncArtwork(c.artworkUrl, Modifier.fillMaxSize()) { loaded, failed ->
                                     artFailed = !loaded && failed
                                 }
@@ -617,17 +647,38 @@ private fun DiscoveryGallery(
 }
 
 @Composable
-private fun RadioShelf(stations: List<RadioStation>, tune: (RadioStation) -> Unit, first: Boolean) {
-    ShelfTitle("热门电台")
+private fun RadioShelf(
+    stations: List<RadioStation>,
+    tune: (RadioStation) -> Unit,
+    first: Boolean,
+    onPlayPrivateFm: (() -> Unit)? = null,
+    firstHeroArt: String = "",
+) {
+    ShelfTitle(if (onPlayPrivateFm != null) "漫游与电台" else "热门电台")
     ShelfRow {
+        if (onPlayPrivateFm != null) {
+            item("private-fm") {
+                CoverTile(
+                    title = "私人漫游",
+                    image = firstHeroArt,
+                    modifier = Modifier
+                        .width(136.dp)
+                        .testTag("station-private-fm")
+                        .contentEdges(first = first, entry = first),
+                    badge = "FM",
+                    click = onPlayPrivateFm,
+                )
+            }
+        }
         itemsIndexed(stations, key = { _, s -> s.id }) { i, s ->
+            val isFirst = first && onPlayPrivateFm == null && i == 0
             CoverTile(
                 title = s.title,
                 image = s.artwork,
                 modifier = Modifier
                     .width(136.dp)
                     .testTag("station-" + s.id)
-                    .contentEdges(first = first, entry = first && i == 0),
+                    .contentEdges(first = isFirst, entry = isFirst),
             ) { tune(s) }
         }
     }
@@ -668,14 +719,29 @@ private fun CoverTile(
     image: String,
     modifier: Modifier,
     circularArtwork: Boolean = false,
+    badge: String? = null,
     click: () -> Unit,
 ) {
+    var quickMenu by remember { mutableStateOf(false) }
+    if (quickMenu) {
+        TvQuickActionDialog(
+            title = title,
+            subtitle = "遥控器快捷操作",
+            items = listOf(
+                TvQuickMenuItem("立即打开", emphasized = true) { click() },
+                TvQuickMenuItem("取消") {},
+            ),
+            onDismiss = { quickMenu = false },
+        )
+    }
     MediaPosterCard(
         title = title,
         imageUrl = image,
         onClick = click,
         modifier = modifier,
         circularArtwork = circularArtwork,
+        badge = badge,
+        onLongClick = { quickMenu = true },
     )
 }
 
@@ -737,7 +803,7 @@ private fun FeedStatus(ready: Boolean, retry: () -> Unit) {
             actionLabel = "重新加载推荐",
             onAction = retry,
             actionModifier = Modifier.contentEdges(first = true, last = true),
-            modifier = Modifier.height(260.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 320.dp),
         )
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(TvSpace.LG)) {
