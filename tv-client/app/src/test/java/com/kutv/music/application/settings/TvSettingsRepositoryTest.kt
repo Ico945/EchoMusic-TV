@@ -14,7 +14,7 @@ class TvSettingsRepositoryTest {
         val settings = repository.get()
 
         assertEquals(false, settings.reducedMotion)
-        assertEquals("128", settings.defaultQuality)
+        assertEquals("320", settings.defaultQuality)
         assertEquals(100, settings.lyricFontScale)
         assertEquals("blur", settings.lyricBackground)
         assertEquals(1024, settings.cacheLimitMb)
@@ -125,17 +125,17 @@ class TvSettingsRepositoryTest {
             }
         }
         val firstSession = TvSettingsRepository(countingStore)
-        assertEquals("128", firstSession.state.value.defaultQuality)
+        assertEquals("320", firstSession.state.value.defaultQuality)
 
-        firstSession.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, "flac").getOrThrow()
-        assertEquals("flac", firstSession.state.value.defaultQuality)
+        firstSession.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, "hires").getOrThrow()
+        assertEquals("hires", firstSession.state.value.defaultQuality)
         assertEquals(1, putAllCalls)
 
         val secondSession = TvSettingsRepository(countingStore)
-        assertEquals("flac", secondSession.get().defaultQuality)
-        assertEquals("flac", secondSession.state.value.defaultQuality)
+        assertEquals("hires", secondSession.get().defaultQuality)
+        assertEquals("hires", secondSession.state.value.defaultQuality)
 
-        secondSession.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, "320").getOrThrow()
-        assertEquals("320", TvSettingsRepository(countingStore).get().defaultQuality)
+        secondSession.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, "flac").getOrThrow()
+        assertEquals("flac", TvSettingsRepository(countingStore).get().defaultQuality)
     }
 }

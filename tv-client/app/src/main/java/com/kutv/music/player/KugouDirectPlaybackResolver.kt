@@ -27,7 +27,11 @@ class KugouDirectPlaybackResolver(
         if (!privilege.playable) throw PlaybackResolutionException("当前歌曲不可播放")
         val granted = privilege.qualities.ifEmpty { listOf("128") }.toSet()
         val order = listOf("hires", "flac", "320", "128")
-        val preference = if (source.preferredQuality == "auto") preferredQuality() else source.preferredQuality
+        val rawPreference = if (source.preferredQuality == "auto") preferredQuality() else source.preferredQuality
+        val preference = when (rawPreference.lowercase()) {
+            "high", "super" -> "hires"
+            else -> rawPreference.lowercase()
+        }
         val preferredIndex = order.indexOf(preference).takeIf { it >= 0 } ?: order.lastIndex
         val candidates = order.drop(preferredIndex).filter(granted::contains)
             .ifEmpty { order.filter(granted::contains) }

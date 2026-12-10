@@ -192,6 +192,7 @@ internal fun QueueTrack.toSessionMediaItem(
                 "128" -> "音质：标准 · 128 kbps"
                 "320" -> "音质：高品质 · 320 kbps"
                 "flac" -> "音质：无损"
+                "hires" -> "音质：Hi-Res 母带"
                 "LOCAL" -> "音质：本地音源"
                 else -> "音质：$quality"
             })

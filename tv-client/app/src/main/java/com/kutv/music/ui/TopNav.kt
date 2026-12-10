@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -139,23 +140,17 @@ internal fun TopNav(
                             .testTag("top-nav-${item.name}"),
                         selected = selected,
                         surfaceStyle = if (selected) SurfaceStyle.RAISED else SurfaceStyle.NONE,
+                        bottomIndicatorColor = if (selected) glass.accent else Color.Unspecified,
                     ) {
                         Text(
                             text = item.label,
                             color = if (selected) glass.ink else glass.secondary,
                             fontSize = TvType.Title,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            lineHeight = TvType.TitleLine,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                             modifier = Modifier.padding(horizontal = 14.dp),
                         )
-                        if (selected) {
-                            Box(
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 3.dp)
-                                    .size(width = 14.dp, height = 2.5.dp)
-                                    .background(glass.accent, pillShape)
-                            )
-                        }
                     }
                 }
             }

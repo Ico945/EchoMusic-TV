@@ -32,6 +32,7 @@ import com.kutv.music.ui.components.TvBannerToast
 import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 internal enum class ImmersiveKeyDisposition {
     WAKE_AND_CONSUME,
@@ -120,7 +121,7 @@ internal fun NowPlayingScreen(
     fallbackArtworkUri: String? = null,
     positionFlow: StateFlow<Long>? = null,
     seekTo: (String, Long) -> Unit = { _, pos -> seek(pos - player.positionMs) },
-    switchQuality: (String) -> Unit = {},
+    switchQuality: suspend (String) -> Boolean = { false },
     shuffleQueue: () -> Unit = {},
     removeQueueItem: (Track) -> Unit = {},
     clearPendingQueue: () -> Unit = {},
@@ -374,6 +375,9 @@ internal fun NowPlayingScreen(
                                 if (available.isNotEmpty()) available else listOf("128", "320", "flac")
                             }
                             val activeQuality = player.quality.ifBlank { qualityChoices.first() }
+                            val activeQualityState by rememberUpdatedState(activeQuality)
+                            val qualityScope = rememberCoroutineScope()
+                            var qualityRequestSeq by remember(track.id) { mutableIntStateOf(0) }
                             var sleepMinutes by remember { mutableIntStateOf(0) }
                             LaunchedEffect(hidden) {
                                 val activeTimer = MusicSleepTimerRuntime.timer
@@ -387,10 +391,31 @@ internal fun NowPlayingScreen(
                             ) {
                                 GlassAction(
                                     onClick = {
-                                        val idx = qualityChoices.indexOf(activeQuality)
-                                        val nextQuality = qualityChoices[(idx + 1) % qualityChoices.size]
-                                        switchQuality(nextQuality)
-                                        showPlayerToast("切换音质：${qualityLabel(nextQuality)}")
+                                        if (qualityChoices.size <= 1) {
+                                            showPlayerToast("当前歌曲仅支持 ${qualityLabel(activeQuality)}")
+                                        } else {
+                                            val idx = qualityChoices.indexOf(activeQuality)
+                                            val nextQuality = qualityChoices[(idx + 1) % qualityChoices.size]
+                                            val seq = ++qualityRequestSeq
+                                            showPlayerToast("正在切换至 ${qualityLabel(nextQuality)}…")
+                                            qualityScope.launch {
+                                                val switched = switchQuality(nextQuality)
+                                                if (seq != qualityRequestSeq) return@launch
+                                                if (switched && !activeQualityState.equals(nextQuality, ignoreCase = true)) {
+                                                    delay(220L)
+                                                }
+                                                if (seq != qualityRequestSeq) return@launch
+                                                val actual = activeQualityState
+                                                when {
+                                                    actual.equals(nextQuality, ignoreCase = true) ->
+                                                        showPlayerToast("已切换至 ${qualityLabel(actual)}")
+                                                    !switched ->
+                                                        showPlayerToast("音质切换失败，当前仍为 ${qualityLabel(actual)}")
+                                                    else ->
+                                                        showPlayerToast("该曲当前账号暂不支持 ${qualityLabel(nextQuality)}，已自动使用 ${qualityLabel(actual)}")
+                                                }
+                                            }
+                                        }
                                     },
                                     modifier = Modifier.heightIn(min = 28.dp),
                                     surfaceStyle = SurfaceStyle.QUIET,

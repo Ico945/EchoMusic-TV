@@ -17,6 +17,9 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
@@ -26,11 +29,13 @@ import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.LocalContentColor
@@ -98,6 +103,7 @@ fun Modifier.glassFocus(
     size: FocusSize,
     shape: Shape,
     isolatedRing: Boolean = false,
+    scaleOverride: Float? = null,
 ): Modifier {
     val colors = glass
     val fraction = animateFloatAsState(
@@ -114,7 +120,7 @@ fun Modifier.glassFocus(
             }
         )
     }
-    val targetScale = if (isolatedRing) 1.08f else size.scale
+    val targetScale = scaleOverride ?: if (isolatedRing) 1.08f else size.scale
     return zIndex(if (focused) 1f else 0f)
         .graphicsLayer {
             val progress = fraction.value
@@ -175,6 +181,9 @@ internal fun GlassAction(
     surfaceStyle: SurfaceStyle? = null,
     shapeOverride: Shape? = null,
     onLongClick: (() -> Unit)? = null,
+    extraOverlayColor: Color = Color.Unspecified,
+    bottomIndicatorColor: Color = Color.Unspecified,
+    bottomIndicatorWidth: Dp = 14.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val shape = shapeOverride ?: if (size == FocusSize.PILL) pillShape else glassShape
@@ -195,15 +204,6 @@ internal fun GlassAction(
         onDispose { shell?.forget(anchor) }
     }
 
-    val surfaceModifier = when (resolvedStyle) {
-        SurfaceStyle.NONE -> Modifier
-        SurfaceStyle.QUIET -> Modifier.quietSurface(shape, selected = false)
-        SurfaceStyle.RAISED -> Modifier.quietSurface(shape, selected = true)
-        SurfaceStyle.GLASS -> Modifier.glassSurface(shape, selected = selected)
-        SurfaceStyle.ACCENT -> Modifier.background(colors.accent, shape)
-        SurfaceStyle.PURE_LIGHT -> Modifier.background(colors.pureControlBg, shape)
-    }
-
     val focusOverlayTint = when (resolvedStyle) {
         SurfaceStyle.ACCENT -> colors.accent
         SurfaceStyle.PURE_LIGHT -> colors.pureControlBg
@@ -216,7 +216,12 @@ internal fun GlassAction(
         else -> colors.ink
     }
 
+    val glassFillBrush = remember(colors, selected) {
+        Brush.linearGradient(listOf(if (selected) colors.solid else colors.top, colors.bottom))
+    }
+    val glassEdgeBrush = remember(colors) { Brush.linearGradient(listOf(colors.edge, colors.edgeEnd)) }
     val isolatedRing = resolvedStyle == SurfaceStyle.PURE_LIGHT || (!colors.dark && resolvedStyle == SurfaceStyle.ACCENT)
+    val scaleOverride = if (resolvedStyle == SurfaceStyle.PURE_LIGHT) 1.08f else size.scale
     val showLightSelectedBorder = !colors.dark && selected && !focused &&
         resolvedStyle != SurfaceStyle.ACCENT && resolvedStyle != SurfaceStyle.PURE_LIGHT
     var longPressConsumed by remember { mutableStateOf(false) }
@@ -260,14 +265,36 @@ internal fun GlassAction(
                 if (!it.isFocused) longPressConsumed = false
                 if (it.isFocused) shell?.record(anchor, region)
             }
-            .glassFocus(focused, size, shape, isolatedRing = isolatedRing)
-            .then(surfaceModifier)
+            .glassFocus(focused, size, shape, isolatedRing = isolatedRing, scaleOverride = scaleOverride)
             .drawWithCache {
                 val outline = shape.createOutline(this.size, layoutDirection, this)
                 val silhouette = Path().apply { addOutline(outline) }
                 val selectedStroke = Stroke(2.dp.toPx())
+                val glassEdgeStroke = Stroke(TvDesignTokens.GLASS_EDGE_DP.dp.toPx())
                 val selectedBorderColor = colors.accent.copy(alpha = 0.65f)
-                onDrawBehind {
+                val indicatorWidthPx = bottomIndicatorWidth.toPx().coerceAtMost(this.size.width)
+                val indicatorHeightPx = 2.5.dp.toPx()
+                val indicatorBottomPx = 3.dp.toPx()
+                val indicatorRadius = indicatorHeightPx / 2f
+                val indicatorLeft = (this.size.width - indicatorWidthPx) / 2f
+                val indicatorTop = (this.size.height - indicatorBottomPx - indicatorHeightPx).coerceAtLeast(0f)
+                onDrawWithContent {
+                    when (resolvedStyle) {
+                        SurfaceStyle.NONE -> Unit
+                        SurfaceStyle.QUIET -> drawPath(silhouette, colors.surfaceQuiet)
+                        SurfaceStyle.RAISED -> drawPath(silhouette, colors.surfaceRaised)
+                        SurfaceStyle.GLASS -> {
+                            drawPath(silhouette, glassFillBrush)
+                            clipPath(silhouette) {
+                                drawPath(silhouette, glassEdgeBrush, style = glassEdgeStroke)
+                            }
+                        }
+                        SurfaceStyle.ACCENT -> drawPath(silhouette, colors.accent)
+                        SurfaceStyle.PURE_LIGHT -> drawPath(silhouette, colors.pureControlBg)
+                    }
+                    if (extraOverlayColor.isSpecified) {
+                        drawPath(silhouette, extraOverlayColor)
+                    }
                     if (focused) {
                         drawPath(silhouette, focusOverlayTint)
                     }
@@ -275,6 +302,15 @@ internal fun GlassAction(
                         clipPath(silhouette) {
                             drawPath(silhouette, selectedBorderColor, style = selectedStroke)
                         }
+                    }
+                    drawContent()
+                    if (bottomIndicatorColor.isSpecified) {
+                        drawRoundRect(
+                            color = bottomIndicatorColor,
+                            topLeft = Offset(indicatorLeft, indicatorTop),
+                            size = Size(indicatorWidthPx, indicatorHeightPx),
+                            cornerRadius = CornerRadius(indicatorRadius, indicatorRadius),
+                        )
                     }
                 }
             }
@@ -309,10 +345,10 @@ internal fun GlassButton(
         ButtonEmphasis.QUIET -> if (selected) SurfaceStyle.RAISED else SurfaceStyle.QUIET
         ButtonEmphasis.SECONDARY -> if (selected) SurfaceStyle.RAISED else SurfaceStyle.QUIET
     }
-    val extraBackground = when {
-        emphasis == ButtonEmphasis.DANGER -> Modifier.background(colors.dangerSoft, pillShape)
-        emphasis == ButtonEmphasis.SECONDARY && selected -> Modifier.background(colors.accentSoft, pillShape)
-        else -> Modifier
+    val extraOverlayColor = when {
+        emphasis == ButtonEmphasis.DANGER -> colors.dangerSoft
+        emphasis == ButtonEmphasis.SECONDARY && selected -> colors.accentSoft
+        else -> Color.Unspecified
     }
     val textColor = when (emphasis) {
         ButtonEmphasis.PRIMARY -> colors.onAccent
@@ -326,16 +362,15 @@ internal fun GlassButton(
         size = FocusSize.PILL,
         selected = selected,
         surfaceStyle = style,
+        extraOverlayColor = extraOverlayColor,
     ) {
-        Box(extraBackground) {
-            CompositionLocalProvider(LocalContentColor provides textColor) {
-                Row(
-                    Modifier.padding(horizontal = TvSpace.LG, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    content = content,
-                )
-            }
+        CompositionLocalProvider(LocalContentColor provides textColor) {
+            Row(
+                Modifier.padding(horizontal = TvSpace.LG, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                content = content,
+            )
         }
     }
 }

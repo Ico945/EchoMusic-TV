@@ -270,6 +270,8 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                                     onPlayPrivateFm = {
                                         if (account == null) openLogin() else model.playPrivateFm()
                                     },
+                                    cachedCategoryPlaylists = model::cachedCategoryPlaylists,
+                                    onCategoryPlaylistsLoaded = model::cacheCategoryPlaylists,
                                 )
                             }
                         }
@@ -292,6 +294,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                             onInstallDownloaded = model::installDownloadedUpdate,
                             onOpenInstallPermission = model::openInstallPermissionSettings,
                             onRefreshUpdatePermission = model::refreshUpdatePermission,
+                            onApplyQualityToCurrent = model::applyDefaultQualityToCurrent,
                             onNotify = model::notifyUser,
                         )
                         TopDestination.NOW_PLAYING -> Unit
@@ -325,13 +328,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
         }
         if (playerVisible && current != null) {
             val bound = remember(current) { model.boundTrack(current.id) }
-            val track = remember(current, bound) {
-                if (bound == null) current
-                else bound.copy(
-                    artworkUri = bound.artworkUri.ifBlank { current.artworkUri },
-                    album = bound.album.ifBlank { current.album },
-                )
-            }
+            val track = remember(current, bound) { mergeNowPlayingTrack(current, bound) }
             val videoId = key(track.id) {
                 produceState(track.mvId, track.id) { value = model.matchingVideo(track) }.value
             }
@@ -354,7 +351,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                 fallbackArtworkUri = current.artworkUri,
                 positionFlow = facade?.positionMs,
                 seekTo = { trackId, targetMs -> model.command { seekTo(trackId, targetMs) } },
-                switchQuality = { quality -> model.command { setQuality(quality) } },
+                switchQuality = { quality -> model.runCommandResult { setQuality(quality) } },
                 shuffleQueue = { model.command { editQueue("shuffle", null) } },
                 removeQueueItem = { item -> model.command { editQueue("remove", item.id) } },
                 clearPendingQueue = { model.command { editQueue("clearPending", null) } },
@@ -378,6 +375,14 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
     }
 }
 
+internal fun mergeNowPlayingTrack(current: Track, bound: Track?): Track =
+    if (bound == null) current
+    else bound.copy(
+        artworkUri = bound.artworkUri.ifBlank { current.artworkUri },
+        album = bound.album.ifBlank { current.album },
+        qualities = current.qualities.ifEmpty { bound.qualities },
+    )
+
 @Composable
 private fun QualitySettings(
     settings: TvSettingsRepository,
@@ -388,6 +393,7 @@ private fun QualitySettings(
     onInstallDownloaded: () -> Unit,
     onOpenInstallPermission: () -> Unit,
     onRefreshUpdatePermission: () -> Unit,
+    onApplyQualityToCurrent: (String) -> Unit,
     onNotify: (String) -> Unit,
 ) {
     LifecycleResumeEffect(Unit) {
@@ -396,7 +402,10 @@ private fun QualitySettings(
     }
 
     val currentSettings by settings.state.collectAsStateWithLifecycle()
-    val quality = currentSettings.defaultQuality
+    val quality = when (currentSettings.defaultQuality.lowercase()) {
+        "high", "super" -> "hires"
+        else -> currentSettings.defaultQuality.lowercase()
+    }
     val appearance = LocalAppearance.current
     val setAppearance = LocalSetAppearance.current
     val fontScale = LocalFontScale.current
@@ -407,9 +416,10 @@ private fun QualitySettings(
             "128" to "标准 128k",
             "320" to "高品 320k",
             "flac" to "无损 FLAC",
+            "hires" to "Hi-Res",
         )
     }
-    val currentQualityLabel = qualityOptions.firstOrNull { it.first == quality }?.second ?: "标准 128k"
+    val currentQualityLabel = qualityOptions.firstOrNull { it.first == quality }?.second ?: "高品 320k"
 
     LazyColumn(
         Modifier.fillMaxSize().fadingListEdges(),
@@ -466,7 +476,9 @@ private fun QualitySettings(
                             Text(
                                 text = option.label,
                                 fontSize = TvType.Title,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                lineHeight = TvType.TitleLine,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -512,7 +524,9 @@ private fun QualitySettings(
                             Text(
                                 text = option.label,
                                 fontSize = TvType.Title,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                lineHeight = TvType.TitleLine,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -549,7 +563,10 @@ private fun QualitySettings(
                         GlassButton(
                             onClick = {
                                 settings.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, id)
-                                    .onSuccess { onNotify("默认音质已设为 $label") }
+                                    .onSuccess {
+                                        onApplyQualityToCurrent(id)
+                                        onNotify("默认音质已设为 $label")
+                                    }
                                     .onFailure { onNotify("音质设置保存失败，请重试") }
                             },
                             modifier = Modifier.testTag("quality-$id"),
@@ -559,7 +576,9 @@ private fun QualitySettings(
                             Text(
                                 text = label,
                                 fontSize = TvType.Title,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                lineHeight = TvType.TitleLine,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
                             )
                         }
                     }

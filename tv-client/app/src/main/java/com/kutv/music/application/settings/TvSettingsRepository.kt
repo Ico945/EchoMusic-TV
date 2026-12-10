@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class TvSettings(
     val reducedMotion: Boolean = false,
-    val defaultQuality: String = "128",
+    val defaultQuality: String = TvSettingsRepository.DEFAULT_QUALITY,
     val lyricFontScale: Int = 100,
     val lyricBackground: String = "blur",
     val cacheLimitMb: Int = 1024,
@@ -120,9 +120,9 @@ class TvSettingsRepository(private val store: DirectKeyValueStore) {
             KEY_COMPATIBLE_PLUGINS_ENABLED,
         )
 
-        val QUALITY_OPTIONS = setOf("128", "320", "flac", "high", "super")
+        val QUALITY_OPTIONS = setOf("128", "320", "flac", "hires", "high", "super")
         val BACKGROUND_OPTIONS = setOf("blur", "gradient")
-        const val DEFAULT_QUALITY = "128"
+        const val DEFAULT_QUALITY = "320"
         const val DEFAULT_BACKGROUND = "blur"
         private const val STORAGE_PREFIX = "tv.settings."
     }

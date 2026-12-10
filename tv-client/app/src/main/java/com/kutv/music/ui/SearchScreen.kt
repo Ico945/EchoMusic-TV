@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.*
@@ -372,24 +373,19 @@ internal fun RepositorySearchScreen(
                             .semantics { selected = active },
                         selected = active,
                         surfaceStyle = if (active) SurfaceStyle.RAISED else SurfaceStyle.QUIET,
+                        extraOverlayColor = if (active) glass.accentSoft else Color.Unspecified,
+                        bottomIndicatorColor = if (active) glass.accent else Color.Unspecified,
+                        bottomIndicatorWidth = 16.dp,
                     ) {
-                        if (active) Box(Modifier.matchParentSize().background(glass.accentSoft, pillShape))
                         Text(
                             text = label,
                             color = if (active) glass.ink else glass.secondary,
                             fontSize = TvType.Title,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            lineHeight = TvType.TitleLine,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
-                        if (active) {
-                            Box(
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 3.dp)
-                                    .size(width = 16.dp, height = 2.5.dp)
-                                    .background(glass.accent, pillShape)
-                            )
-                        }
                     }
                 }
             }

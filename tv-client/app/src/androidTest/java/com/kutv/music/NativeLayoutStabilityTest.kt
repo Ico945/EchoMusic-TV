@@ -34,6 +34,7 @@ import com.kutv.music.core.model.LibrarySummary
 import com.kutv.music.core.model.MutationTarget
 import com.kutv.music.core.model.PagedResult
 import com.kutv.music.core.model.PlaybackSource
+import com.kutv.music.core.model.PlaylistCategory
 import com.kutv.music.core.model.PlaylistMutation
 import com.kutv.music.core.model.RankingSummary
 import com.kutv.music.core.model.SearchCategory
@@ -44,6 +45,8 @@ import com.kutv.music.core.model.UserProfile
 import com.kutv.music.data.ExperienceMusicRepository
 import com.kutv.music.data.TvContentRepository
 import com.kutv.music.ui.AppShell
+import com.kutv.music.ui.BrowseDestination
+import com.kutv.music.ui.BrowseFeeds
 import com.kutv.music.ui.ImmersiveKeyDisposition
 import com.kutv.music.ui.LocalSongActions
 import com.kutv.music.ui.NowPlayingScreen
@@ -53,6 +56,7 @@ import com.kutv.music.ui.SongActions
 import com.kutv.music.ui.TopDestination
 import com.kutv.music.ui.classifyImmersiveKey
 import com.kutv.music.ui.theme.LiquidGlassTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -278,48 +282,60 @@ class NativeLayoutStabilityTest {
         assertTrue(closed)
     }
 
+    private fun stubContentRepository(
+        hotKeywords: List<String> = emptyList(),
+        categories: List<PlaylistCategory> = emptyList(),
+        onCategoryPlaylists: suspend (Int) -> Result<List<ContentCard>> = { Result.success(emptyList()) },
+    ) = object : TvContentRepository {
+        override suspend fun explore() = Result.failure<ExploreContent>(UnsupportedOperationException())
+        override suspend fun playlistCategories() = Result.success(categories)
+        override suspend fun categoryPlaylists(id: Int) = onCategoryPlaylists(id)
+        override suspend fun dailyRecommendations() = Result.success(emptyList<Track>())
+        override suspend fun privateFm() = Result.success(emptyList<Track>())
+        override suspend fun discardPrivateFm(trackId: String) = Result.success(Unit)
+        override suspend fun hotSearch() = Result.success(hotKeywords)
+        override suspend fun rankings() = Result.success(emptyList<RankingSummary>())
+        override suspend fun ranking(id: String, cursor: String?) =
+            Result.failure<PagedResult<Track>>(UnsupportedOperationException())
+        override suspend fun search(query: String, category: SearchCategory, cursor: String?) =
+            Result.success(PagedResult<ContentCard>(emptyList(), null, 0))
+        override suspend fun detail(kind: ContentKind, id: String) =
+            Result.failure<ContentDetail>(UnsupportedOperationException())
+        override suspend fun playlistTracks(id: String, cursor: String?) =
+            Result.failure<PagedResult<Track>>(UnsupportedOperationException())
+        override suspend fun albumTracks(id: String, cursor: String?) =
+            Result.failure<PagedResult<Track>>(UnsupportedOperationException())
+        override suspend fun artistChildren(id: String, tab: String, cursor: String?) =
+            Result.failure<PagedResult<ContentCard>>(UnsupportedOperationException())
+        override suspend fun comments(target: CommentTarget, cursor: String?) =
+            Result.failure<PagedResult<Comment>>(UnsupportedOperationException())
+        override suspend fun library() = Result.failure<LibrarySummary>(UnsupportedOperationException())
+        override suspend fun librarySection(section: LibrarySection, cursor: String?) =
+            Result.failure<PagedResult<ContentCard>>(UnsupportedOperationException())
+        override suspend fun favorite(target: MutationTarget, favorite: Boolean) = Result.success(target)
+        override suspend fun favoriteWithRequestId(
+            requestId: String,
+            target: MutationTarget,
+            favorite: Boolean,
+        ) = Result.success(target)
+        override suspend fun addToPlaylist(mutation: PlaylistMutation) = Result.success(mutation)
+        override suspend fun deleteCloudItem(trackId: String) = Result.success(Unit)
+        override suspend fun profile(userId: String) =
+            Result.failure<UserProfile>(UnsupportedOperationException())
+        override suspend fun userPlaylists(userId: String, cursor: String?) =
+            Result.failure<PagedResult<ContentCard>>(UnsupportedOperationException())
+        override suspend fun myPlaylists(cursor: String?) =
+            Result.failure<PagedResult<ContentCard>>(UnsupportedOperationException())
+        override suspend fun resolveShare(input: String) =
+            Result.failure<ShareTarget>(UnsupportedOperationException())
+        override suspend fun shareProjection(target: ShareTarget) =
+            Result.failure<ShareProjection>(UnsupportedOperationException())
+    }
+
     @Test
     fun searchKeyboardLeftRightAndDigitToggleDoNotShiftContainer() {
         val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        val fakeContent = object : TvContentRepository {
-            override suspend fun explore() = Result.failure<ExploreContent>(UnsupportedOperationException())
-            override suspend fun dailyRecommendations() = Result.success(emptyList<Track>())
-            override suspend fun privateFm() = Result.success(emptyList<Track>())
-            override suspend fun discardPrivateFm(trackId: String) = Result.success(Unit)
-            override suspend fun hotSearch() = Result.success(listOf("周杰伦", "稻香", "晴天"))
-            override suspend fun rankings() = Result.success(emptyList<RankingSummary>())
-            override suspend fun ranking(id: String, cursor: String?) = Result.failure<PagedResult<Track>>(UnsupportedOperationException())
-            override suspend fun search(query: String, category: SearchCategory, cursor: String?) =
-                Result.success(PagedResult<ContentCard>(emptyList(), null, 0))
-            override suspend fun detail(kind: ContentKind, id: String) =
-                Result.failure<ContentDetail>(UnsupportedOperationException())
-            override suspend fun playlistTracks(id: String, cursor: String?) =
-                Result.failure<PagedResult<Track>>(UnsupportedOperationException())
-            override suspend fun albumTracks(id: String, cursor: String?) =
-                Result.failure<PagedResult<Track>>(UnsupportedOperationException())
-            override suspend fun artistChildren(id: String, tab: String, cursor: String?) =
-                Result.failure<PagedResult<ContentCard>>(UnsupportedOperationException())
-            override suspend fun comments(target: CommentTarget, cursor: String?) =
-                Result.failure<PagedResult<Comment>>(UnsupportedOperationException())
-            override suspend fun library() = Result.failure<LibrarySummary>(UnsupportedOperationException())
-            override suspend fun librarySection(section: LibrarySection, cursor: String?) =
-                Result.failure<PagedResult<ContentCard>>(UnsupportedOperationException())
-            override suspend fun favorite(target: MutationTarget, favorite: Boolean) = Result.success(target)
-            override suspend fun favoriteWithRequestId(requestId: String, target: MutationTarget, favorite: Boolean) =
-                Result.success(target)
-            override suspend fun addToPlaylist(mutation: PlaylistMutation) = Result.success(mutation)
-            override suspend fun deleteCloudItem(trackId: String) = Result.success(Unit)
-            override suspend fun profile(userId: String) =
-                Result.failure<UserProfile>(UnsupportedOperationException())
-            override suspend fun userPlaylists(userId: String, cursor: String?) =
-                Result.failure<PagedResult<ContentCard>>(UnsupportedOperationException())
-            override suspend fun myPlaylists(cursor: String?) =
-                Result.failure<PagedResult<ContentCard>>(UnsupportedOperationException())
-            override suspend fun resolveShare(input: String) =
-                Result.failure<ShareTarget>(UnsupportedOperationException())
-            override suspend fun shareProjection(target: ShareTarget) =
-                Result.failure<ShareProjection>(UnsupportedOperationException())
-        }
+        val fakeContent = stubContentRepository(hotKeywords = listOf("周杰伦", "稻香", "晴天"))
 
         ui.setContent {
             LiquidGlassTheme {
@@ -393,6 +409,288 @@ class NativeLayoutStabilityTest {
         assertTrue(
             "Hot search header jumped after toggling 123: $hotHeaderBounds -> $hotHeaderAfterToggle",
             abs(hotHeaderBounds.top.value - hotHeaderAfterToggle.top.value) <= 1f,
+        )
+    }
+
+    @Test
+    fun topNavLeftRightDoesNotShiftHeaderOrAdjacentTabs() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        var destination by mutableStateOf(TopDestination.HOME)
+        val track = sampleTrack()
+
+        ui.setContent {
+            LiquidGlassTheme {
+                AppShell(
+                    focus = remember { ShellFocus() },
+                    tab = destination,
+                    destination = destination,
+                    onDestinationChange = { destination = it },
+                    nowPlaying = track,
+                    isPlaying = true,
+                    positionMs = 1_000L,
+                    durationMs = 220_000L,
+                    loginVisible = false,
+                    accountLabel = "登录",
+                    onAccountClick = {},
+                    onTogglePlay = {},
+                    onPrevious = {},
+                    onNext = {},
+                    onOpenPlayer = {},
+                ) {}
+            }
+        }
+
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("top-nav-HOME").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("top-nav-HOME").performSemanticsAction(SemanticsActions.RequestFocus)
+        ui.waitForIdle()
+
+        val brandBaseline = ui.onNodeWithText("EchoMusic").getUnclippedBoundsInRoot()
+        val nowPlayingBaseline = ui.onNodeWithTag("top-nav-now-playing").getUnclippedBoundsInRoot()
+        val discoverUnfocusedBaseline = ui.onNodeWithTag("top-nav-DISCOVER").getUnclippedBoundsInRoot()
+        val libraryUnfocusedBaseline = ui.onNodeWithTag("top-nav-LIBRARY").getUnclippedBoundsInRoot()
+
+        // 向右切换到「发现」并等待 160ms 自动切页生效
+        remote.pressDPadRight()
+        ui.waitUntil(3_000) { destination == TopDestination.DISCOVER }
+        ui.waitForIdle()
+
+        val brandOnDiscover = ui.onNodeWithText("EchoMusic").getUnclippedBoundsInRoot()
+        val nowPlayingOnDiscover = ui.onNodeWithTag("top-nav-now-playing").getUnclippedBoundsInRoot()
+        val libraryOnDiscover = ui.onNodeWithTag("top-nav-LIBRARY").getUnclippedBoundsInRoot()
+        assertTrue(
+            "TopNav brand shifted on Discover switch: $brandBaseline -> $brandOnDiscover",
+            abs(brandBaseline.top.value - brandOnDiscover.top.value) <= 1f &&
+                abs(brandBaseline.left.value - brandOnDiscover.left.value) <= 1f,
+        )
+        assertTrue(
+            "TopNav now-playing pill shifted on Discover switch: $nowPlayingBaseline -> $nowPlayingOnDiscover",
+            abs(nowPlayingBaseline.top.value - nowPlayingOnDiscover.top.value) <= 1f &&
+                abs(nowPlayingBaseline.left.value - nowPlayingOnDiscover.left.value) <= 1f,
+        )
+        assertTrue(
+            "Unfocused Library tab shifted on Discover switch: $libraryUnfocusedBaseline -> $libraryOnDiscover",
+            abs(libraryUnfocusedBaseline.top.value - libraryOnDiscover.top.value) <= 1f &&
+                abs(libraryUnfocusedBaseline.left.value - libraryOnDiscover.left.value) <= 1f,
+        )
+
+        // 再向右切换到「我的」，验证「推荐」未聚焦基线不因邻居焦点或选中态改变而位移
+        val homeUnfocusedAfterLeave = ui.onNodeWithTag("top-nav-HOME").getUnclippedBoundsInRoot()
+        remote.pressDPadRight()
+        ui.waitUntil(3_000) { destination == TopDestination.LIBRARY }
+        ui.waitForIdle()
+        val homeOnLibrary = ui.onNodeWithTag("top-nav-HOME").getUnclippedBoundsInRoot()
+        val discoverAfterLeave = ui.onNodeWithTag("top-nav-DISCOVER").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Unfocused Home tab shifted on Library switch: $homeUnfocusedAfterLeave -> $homeOnLibrary",
+            abs(homeUnfocusedAfterLeave.left.value - homeOnLibrary.left.value) <= 1f &&
+                abs(homeUnfocusedAfterLeave.top.value - homeOnLibrary.top.value) <= 1f,
+        )
+        assertTrue(
+            "Unfocused Discover tab shifted on Library switch: $discoverUnfocusedBaseline -> $discoverAfterLeave",
+            abs(discoverUnfocusedBaseline.left.value - discoverAfterLeave.left.value) <= 1f &&
+                abs(discoverUnfocusedBaseline.top.value - discoverAfterLeave.top.value) <= 1f,
+        )
+    }
+
+    @Test
+    fun discoveryCategoryTabsLeftRightAndSwitchDoNotShiftPage() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val chinesePending = CompletableDeferred<Result<PagedResult<ContentCard>>>()
+        val fakeCategories = listOf(
+            PlaylistCategory(1, "华语"),
+            PlaylistCategory(2, "粤语"),
+            PlaylistCategory(3, "欧美"),
+            PlaylistCategory(4, "轻音乐"),
+            PlaylistCategory(5, "流行"),
+            PlaylistCategory(6, "民谣"),
+            PlaylistCategory(7, "摇滚"),
+        )
+        val defaultCards = (1..10).map { i ->
+            ContentCard(
+                id = "pl-$i",
+                title = "精选歌单 $i",
+                kind = ContentKind.PLAYLIST,
+                subtitle = "推荐歌单",
+                artworkUrl = "",
+            )
+        }
+        val fakeContent = stubContentRepository(
+            categories = fakeCategories,
+            onCategoryPlaylists = { id ->
+                if (id == 1) chinesePending.await().map { it.items } else Result.success(emptyList())
+            },
+        )
+        val feeds = BrowseFeeds(
+            gallery = ExploreContent(
+                newSongs = emptyList(),
+                newAlbums = emptyList(),
+                newPlaylists = defaultCards,
+                artists = emptyList(),
+                rankings = listOf(RankingSummary("r1", "飙升榜", "", emptyList())),
+            ),
+            playlistCategories = fakeCategories,
+            galleryReady = true,
+        )
+
+        ui.setContent {
+            LiquidGlassTheme {
+                AppShell(
+                    focus = remember { ShellFocus() },
+                    tab = TopDestination.DISCOVER,
+                    destination = TopDestination.DISCOVER,
+                    onDestinationChange = {},
+                    nowPlaying = null,
+                    isPlaying = false,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    loginVisible = false,
+                    accountLabel = "登录",
+                    onAccountClick = {},
+                    onTogglePlay = {},
+                    onPrevious = {},
+                    onNext = {},
+                    onOpenPlayer = {},
+                ) {
+                    BrowseDestination(
+                        page = TopDestination.DISCOVER,
+                        feeds = feeds,
+                        repo = fakeContent,
+                        play = { _, _, _ -> },
+                        playAll = { _, _ -> },
+                        tune = {},
+                        retry = {},
+                        current = null,
+                    )
+                }
+            }
+        }
+
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("全部").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("全部").performSemanticsAction(SemanticsActions.RequestFocus)
+        ui.waitForIdle()
+
+        val sectionHeaderBefore = ui.onNodeWithText("精选歌单").getUnclippedBoundsInRoot()
+        val firstCardBefore = ui.onNodeWithText("精选歌单 1").getUnclippedBoundsInRoot()
+
+        // 横向穿越「全部 -> 华语 -> 粤语 -> 欧美」，验证父级纵向位置及下方网格完全不跳动
+        for (tag in listOf("华语", "粤语", "欧美")) {
+            remote.pressDPadRight()
+            ui.waitForIdle()
+            ui.onNodeWithText(tag).assertIsFocused()
+            val headerCur = ui.onNodeWithText("精选歌单").getUnclippedBoundsInRoot()
+            val cardCur = ui.onNodeWithText("精选歌单 1").getUnclippedBoundsInRoot()
+            assertTrue(
+                "Discovery header shifted vertically on tag $tag: $sectionHeaderBefore -> $headerCur",
+                abs(sectionHeaderBefore.top.value - headerCur.top.value) <= 1f,
+            )
+            assertTrue(
+                "Discovery grid card shifted on tag $tag: $firstCardBefore -> $cardCur",
+                abs(firstCardBefore.top.value - cardCur.top.value) <= 1f &&
+                    abs(firstCardBefore.left.value - cardCur.left.value) <= 1f,
+            )
+        }
+
+        // 回到「华语」按确认触发未缓存请求，加载期间保留原网格不塌缩
+        remote.pressDPadLeft()
+        remote.pressDPadLeft()
+        ui.onNodeWithText("华语").assertIsFocused()
+        remote.pressDPadCenter()
+        ui.waitUntil(3_000) { ui.onAllNodesWithText("正在加载…").fetchSemanticsNodes().isNotEmpty() }
+        val headerWhileLoading = ui.onNodeWithText("精选歌单").getUnclippedBoundsInRoot()
+        val cardWhileLoading = ui.onNodeWithText("精选歌单 1").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Discovery header shifted while loading category: $sectionHeaderBefore -> $headerWhileLoading",
+            abs(sectionHeaderBefore.top.value - headerWhileLoading.top.value) <= 1f,
+        )
+        assertTrue(
+            "Discovery grid collapsed while loading category: $firstCardBefore -> $cardWhileLoading",
+            abs(firstCardBefore.top.value - cardWhileLoading.top.value) <= 1f,
+        )
+
+        chinesePending.complete(
+            Result.success(
+                PagedResult(
+                    items = listOf(ContentCard(id = "pl-zh-1", title = "华语精选歌单 1", kind = ContentKind.PLAYLIST)),
+                    nextCursor = null,
+                    total = 1,
+                ),
+            ),
+        )
+        ui.waitUntil(3_000) { ui.onAllNodesWithText("华语精选歌单 1").fetchSemanticsNodes().isNotEmpty() }
+        val headerAfterLoad = ui.onNodeWithText("精选歌单").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Discovery header shifted after category loaded: $sectionHeaderBefore -> $headerAfterLoad",
+            abs(sectionHeaderBefore.top.value - headerAfterLoad.top.value) <= 1f,
+        )
+    }
+
+    @Test
+    fun searchCategoryTabsSwitchKeepsTabBoundsStationary() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val fakeContent = stubContentRepository(hotKeywords = listOf("周杰伦"))
+
+        ui.setContent {
+            LiquidGlassTheme {
+                AppShell(
+                    focus = remember { ShellFocus() },
+                    tab = TopDestination.HOME,
+                    destination = TopDestination.SEARCH,
+                    onDestinationChange = {},
+                    nowPlaying = null,
+                    isPlaying = false,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    loginVisible = false,
+                    accountLabel = "登录",
+                    onAccountClick = {},
+                    onTogglePlay = {},
+                    onPrevious = {},
+                    onNext = {},
+                    onOpenPlayer = {},
+                ) {
+                    RepositorySearchScreen(
+                        repository = ExperienceMusicRepository("android.resource://com.kutv.music.debug"),
+                        content = fakeContent,
+                        onPlay = { _, _, _ -> },
+                    )
+                }
+            }
+        }
+
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("歌曲").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("歌曲").performSemanticsAction(SemanticsActions.RequestFocus)
+        ui.waitForIdle()
+
+        val albumUnfocusedBefore = ui.onNodeWithText("专辑").getUnclippedBoundsInRoot()
+        val playlistUnfocusedBefore = ui.onNodeWithText("歌单").getUnclippedBoundsInRoot()
+
+        // 向右并选中「专辑」（此时「歌单」保持未聚焦，纵横坐标应完全静止）
+        remote.pressDPadRight()
+        remote.pressDPadCenter()
+        ui.waitForIdle()
+        val songUnfocusedBefore = ui.onNodeWithText("歌曲").getUnclippedBoundsInRoot()
+        val playlistOnAlbum = ui.onNodeWithText("歌单").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Search tab Playlist shifted after selecting Album: $playlistUnfocusedBefore -> $playlistOnAlbum",
+            abs(playlistUnfocusedBefore.left.value - playlistOnAlbum.left.value) <= 1f &&
+                abs(playlistUnfocusedBefore.top.value - playlistOnAlbum.top.value) <= 1f,
+        )
+
+        // 再向右选中「歌单」（此时「歌曲」「专辑」均保持未聚焦且状态改变，验证两者坐标完全静止）
+        remote.pressDPadRight()
+        remote.pressDPadCenter()
+        ui.waitForIdle()
+        val songOnPlaylist = ui.onNodeWithText("歌曲").getUnclippedBoundsInRoot()
+        val albumOnPlaylist = ui.onNodeWithText("专辑").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Search tab Song shifted after selecting Playlist: $songUnfocusedBefore -> $songOnPlaylist",
+            abs(songUnfocusedBefore.left.value - songOnPlaylist.left.value) <= 1f &&
+                abs(songUnfocusedBefore.top.value - songOnPlaylist.top.value) <= 1f,
+        )
+        assertTrue(
+            "Search tab Album shifted after selecting Playlist: $albumUnfocusedBefore -> $albumOnPlaylist",
+            abs(albumUnfocusedBefore.left.value - albumOnPlaylist.left.value) <= 1f &&
+                abs(albumUnfocusedBefore.top.value - albumOnPlaylist.top.value) <= 1f,
         )
     }
 }

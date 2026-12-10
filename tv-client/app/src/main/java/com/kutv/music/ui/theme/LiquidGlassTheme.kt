@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
@@ -96,6 +99,22 @@ val LocalFontScale = compositionLocalOf { FontScale.STANDARD }
 val LocalSetFontScale = staticCompositionLocalOf<(FontScale) -> Unit> { {} }
 internal val LocalPlaybackHighlight = compositionLocalOf { PlaybackHighlight() }
 
+@OptIn(ExperimentalFoundationApi::class)
+internal object TvKeepInViewSpec : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        if (containerSize <= 0f) return 0f
+        if (size >= containerSize) return offset
+        val margin = (containerSize * 0.06f).coerceIn(0f, ((containerSize - size) / 2f).coerceAtLeast(0f))
+        val trailing = offset + size
+        return when {
+            offset < margin -> offset - margin
+            trailing > containerSize - margin -> trailing - (containerSize - margin)
+            else -> 0f
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @SuppressLint("UseKtx")
 @Composable
 fun LiquidGlassTheme(content: @Composable () -> Unit) {
@@ -138,6 +157,7 @@ fun LiquidGlassTheme(content: @Composable () -> Unit) {
             prefs.edit().putString("fontScale", choice.name).apply()
         },
         LocalDensity provides scaledDensity,
+        LocalBringIntoViewSpec provides TvKeepInViewSpec,
     ) {
         MaterialTheme(colorScheme = scheme, content = content)
     }

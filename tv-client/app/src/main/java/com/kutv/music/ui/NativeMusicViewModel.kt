@@ -36,6 +36,7 @@ internal data class BrowseFeeds(
     val home: HomeContent? = null,
     val gallery: ExploreContent? = null,
     val stations: List<RadioStation> = emptyList(),
+    val playlistCategories: List<PlaylistCategory> = emptyList(),
     val homeReady: Boolean = false,
     val galleryReady: Boolean = false,
     val radioReady: Boolean = false,
@@ -165,6 +166,36 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
     fun command(action: suspend PlaybackControllerFacade.() -> Boolean) =
         dispatchCommand(awaitAuth = false, action = action)
 
+    suspend fun runCommandResult(action: suspend PlaybackControllerFacade.() -> Boolean): Boolean {
+        if (data.value != DataConnection.READY) return false
+        connect()
+        val facade = ready.await() ?: run {
+            feedback.value = "播放服务连接失败，请重试"
+            return false
+        }
+        return facade.action()
+    }
+
+    fun applyDefaultQualityToCurrent(preference: String) {
+        val normalized = when (preference.lowercase()) {
+            "high", "super" -> "hires"
+            else -> preference.lowercase()
+        }
+        val order = listOf("hires", "flac", "320", "128")
+        val preferredIndex = order.indexOf(normalized).takeIf { it >= 0 } ?: order.lastIndex
+        command {
+            val snapshot = state.value
+            val currentTrack = snapshot.currentTrack ?: return@command false
+            if (currentTrack.source !is PlaybackSource.Kugou) return@command false
+            val available = currentTrack.qualities.map(String::lowercase).toSet()
+            val target = order.drop(preferredIndex).firstOrNull { it in available }
+                ?: order.firstOrNull { it in available }
+                ?: return@command false
+            if (snapshot.quality.equals(target, ignoreCase = true)) return@command true
+            setQuality(target)
+        }
+    }
+
     private fun dispatchCommand(
         awaitAuth: Boolean,
         onSuccess: suspend () -> Unit = {},
@@ -242,8 +273,14 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
 
     private val feed = MutableStateFlow(BrowseFeeds())
     internal val browse = feed.asStateFlow()
+    private val categoryPlaylistCache = java.util.concurrent.ConcurrentHashMap<Int, List<ContentCard>>()
     private var browseJob: kotlinx.coroutines.Job? = null
     private var browseOwner: String? = null
+
+    internal fun cachedCategoryPlaylists(categoryId: Int): List<ContentCard>? = categoryPlaylistCache[categoryId]
+    internal fun cacheCategoryPlaylists(categoryId: Int, cards: List<ContentCard>) {
+        if (cards.isNotEmpty()) categoryPlaylistCache[categoryId] = cards
+    }
 
     fun loadBrowse(user: String?) {
         if (browseJob != null && browseOwner == user) return
@@ -255,6 +292,7 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun refreshBrowse() {
         browseJob?.cancel()
+        categoryPlaylistCache.clear()
         feed.value = BrowseFeeds()
         browseJob = viewModelScope.launch {
             launch {
@@ -264,6 +302,14 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
             launch {
                 val gallery = withContext(Dispatchers.IO) { content.gallery() }.getOrNull()
                 feed.update { it.copy(gallery = gallery, galleryReady = true) }
+            }
+            launch {
+                val all = withContext(Dispatchers.IO) { content.playlistCategories() }.getOrNull().orEmpty()
+                val preferred = listOf("华语", "粤语", "欧美", "轻音乐", "流行", "民谣", "摇滚")
+                val curated = (preferred.mapNotNull { label -> all.find { it.name == label } } + all)
+                    .distinctBy { it.name }
+                    .take(7)
+                feed.update { it.copy(playlistCategories = curated) }
             }
             launch {
                 val stations = withContext(Dispatchers.IO) { content.stations() }.getOrNull().orEmpty()

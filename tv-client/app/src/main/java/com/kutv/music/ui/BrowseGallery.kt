@@ -55,6 +55,8 @@ internal fun BrowseDestination(
     current: Track?,
     onResumeCurrent: () -> Unit = {},
     onPlayPrivateFm: () -> Unit = {},
+    cachedCategoryPlaylists: (Int) -> List<ContentCard>? = { null },
+    onCategoryPlaylistsLoaded: (Int, List<ContentCard>) -> Unit = { _, _ -> },
 ) {
     var detail by rememberSaveable { mutableStateOf<Detail?>(null) }
     var id by rememberSaveable { mutableStateOf("") }
@@ -186,6 +188,8 @@ internal fun BrowseDestination(
                     tune = tune,
                     anchor = anchor,
                     retry = retry,
+                    cachedCategoryPlaylists = cachedCategoryPlaylists,
+                    onCategoryPlaylistsLoaded = onCategoryPlaylistsLoaded,
                 )
             }
         }
@@ -459,11 +463,17 @@ private fun DiscoveryGallery(
     tune: (RadioStation) -> Unit,
     anchor: (String) -> Modifier,
     retry: () -> Unit,
+    cachedCategoryPlaylists: (Int) -> List<ContentCard>? = { null },
+    onCategoryPlaylistsLoaded: (Int, List<ContentCard>) -> Unit = { _, _ -> },
 ) {
     val gallery = feeds.gallery
     val charts = gallery?.rankings.orEmpty()
     val lists = gallery?.newPlaylists.orEmpty()
-    val categories by produceState(emptyList<PlaylistCategory>(), repo) {
+    val categories by produceState(feeds.playlistCategories, repo, feeds.playlistCategories) {
+        if (feeds.playlistCategories.isNotEmpty()) {
+            value = feeds.playlistCategories
+            return@produceState
+        }
         val all = withContext(Dispatchers.IO) { repo.playlistCategories() }.getOrNull().orEmpty()
         val preferred = listOf("华语", "粤语", "欧美", "轻音乐", "流行", "民谣", "摇滚")
         value = (preferred.mapNotNull { label -> all.find { it.name == label } } + all).distinctBy { it.name }.take(7)
@@ -471,20 +481,23 @@ private fun DiscoveryGallery(
     var category by rememberSaveable { mutableStateOf<Int?>(null) }
     var categoryAttempt by remember { mutableIntStateOf(0) }
     var categoryFailed by remember { mutableStateOf(false) }
-    val cache = remember { mutableMapOf<Int, List<ContentCard>>() }
+    val localCache = remember { mutableMapOf<Int, List<ContentCard>>() }
     val filtered = key(category, lists, categoryAttempt) {
         val selected = category
         if (selected == null) {
             categoryFailed = false
             lists
-        } else produceState<List<ContentCard>?>(cache[selected], selected, categoryAttempt) {
+        } else produceState<List<ContentCard>?>(localCache[selected] ?: cachedCategoryPlaylists(selected), selected, categoryAttempt) {
             if (value == null) {
                 categoryFailed = false
                 val result = withContext(Dispatchers.IO) { repo.categoryPlaylists(selected) }
                 result.fold(
                     onSuccess = { loaded ->
                         value = loaded
-                        if (loaded.isNotEmpty()) cache[selected] = loaded
+                        if (loaded.isNotEmpty()) {
+                            localCache[selected] = loaded
+                            onCategoryPlaylistsLoaded(selected, loaded)
+                        }
                     },
                     onFailure = {
                         categoryFailed = true
@@ -494,7 +507,20 @@ private fun DiscoveryGallery(
             }
         }.value
     }
-    val grid = remember(filtered) { filtered.orEmpty().distinctBy { it.id }.chunked(5) }
+    var stablePlaylists by remember { mutableStateOf(lists) }
+    LaunchedEffect(category, filtered, lists) {
+        when {
+            category == null -> stablePlaylists = lists
+            filtered != null -> stablePlaylists = filtered
+        }
+    }
+    val isLoadingCategory = category != null && filtered == null
+    val visiblePlaylists = when {
+        category == null -> lists
+        filtered != null -> filtered
+        else -> stablePlaylists
+    }
+    val grid = remember(visiblePlaylists) { visiblePlaylists.distinctBy { it.id }.chunked(5) }
     val posters = rememberLazyListState()
 
     LazyColumn(
@@ -580,13 +606,30 @@ private fun DiscoveryGallery(
             }
         }
         if (lists.isNotEmpty()) item("categories") {
-            ShelfTitle("精选歌单")
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(end = TvSpace.SM),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TvSpace.SM),
+            ) {
+                ShelfTitle("精选歌单")
+                if (isLoadingCategory) {
+                    Text(
+                        text = "正在加载…",
+                        color = glass.tertiary,
+                        fontSize = TvType.Body,
+                        lineHeight = TvType.BodyLine,
+                        modifier = Modifier.padding(bottom = TvSpace.XXS),
+                    )
+                }
+            }
             ShelfRow {
-                items(listOf<PlaylistCategory?>(null) + categories) { option ->
+                items(listOf<PlaylistCategory?>(null) + categories, key = { it?.id ?: -1 }) { option ->
                     val isSelected = option?.id == category
                     GlassButton(
                         onClick = { category = option?.id },
-                        modifier = Modifier.contentEdges(first = charts.isEmpty(), entry = charts.isEmpty() && option == null),
+                        modifier = Modifier
+                            .widthIn(min = 76.dp)
+                            .contentEdges(first = charts.isEmpty(), entry = charts.isEmpty() && option == null),
                         selected = isSelected,
                         emphasis = if (isSelected) ButtonEmphasis.PRIMARY else ButtonEmphasis.SECONDARY,
                     ) {
@@ -594,24 +637,22 @@ private fun DiscoveryGallery(
                             text = option?.name ?: "全部",
                             color = if (isSelected) glass.onAccent else glass.secondary,
                             fontSize = TvType.Body,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            lineHeight = TvType.BodyLine,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                         )
                     }
                 }
             }
         }
-        if (category != null && grid.isEmpty()) item {
+        if (category != null && filtered != null && grid.isEmpty()) item {
             Column(
                 Modifier.fillMaxWidth().padding(vertical = TvSpace.LG),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
             ) {
                 Caption(
-                    when {
-                        filtered == null -> "正在加载歌单…"
-                        categoryFailed -> "该分类歌单加载失败，请检查网络后重试"
-                        else -> "这个分类暂无歌单"
-                    },
+                    if (categoryFailed) "该分类歌单加载失败，请检查网络后重试" else "这个分类暂无歌单",
                 )
                 if (categoryFailed) {
                     GlassButton(

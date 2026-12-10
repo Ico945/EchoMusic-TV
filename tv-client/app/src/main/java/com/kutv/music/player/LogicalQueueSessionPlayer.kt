@@ -83,7 +83,8 @@ class LogicalQueueSessionPlayer(
         if (index < 0) return base.buildUpon().setRepeatMode(logicalRepeatMode).build()
         val playlist = logical.queue.mapIndexed { i, track ->
             val item = track.toSessionMediaItem(
-                if (i == index) raw.mediaMetadata.extras?.getString(QueueMetadataKeys.QUALITY)
+                if (i == index) raw.currentMediaItem?.mediaMetadata?.extras?.getString(QueueMetadataKeys.QUALITY)
+                    ?: raw.mediaMetadata.extras?.getString(QueueMetadataKeys.QUALITY)
                     ?: (track.source as? com.kutv.music.core.model.PlaybackSource.Kugou)?.preferredQuality.orEmpty()
                 else (track.source as? com.kutv.music.core.model.PlaybackSource.Kugou)?.preferredQuality ?: "LOCAL",
             )

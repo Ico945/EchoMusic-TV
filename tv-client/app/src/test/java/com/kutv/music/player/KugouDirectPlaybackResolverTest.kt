@@ -151,6 +151,60 @@ class KugouDirectPlaybackResolverTest {
         assertEquals("https://webfs.kugou.com/retried.mp3", resolved.streamUrl)
     }
 
+    @Test
+    fun `high and super preferences normalize to hires and resolve flac stream`() = runBlocking {
+        for (alias in listOf("high", "super")) {
+            val requested = mutableListOf<String>()
+            val gateway = object : KugouPlaybackGateway {
+                override suspend fun getPrivilege(hash: String) = KugouPrivilege(
+                    playable = true,
+                    trial = false,
+                    qualities = listOf("128", "320", "flac", "hires"),
+                    qualityHashes = mapOf(
+                        "128" to "H128",
+                        "320" to "H320",
+                        "flac" to "HFLAC",
+                        "hires" to "HHIRES",
+                    ),
+                )
+
+                override suspend fun getSongUrl(hash: String, quality: String): KugouStream {
+                    requested += "$quality:$hash"
+                    return KugouStream("https://webfs.kugou.com/$quality.flac", "audio/flac", quality)
+                }
+            }
+            val resolved = KugouDirectPlaybackResolver(gateway, preferredQuality = { alias })
+                .resolve(remoteTrack("auto"))
+            assertEquals("hires", resolved.quality)
+            assertEquals(listOf("hires:HHIRES"), requested)
+            assertEquals(listOf("128", "320", "flac", "hires"), resolved.track.qualities)
+        }
+    }
+
+    @Test
+    fun `default 320 falls back cleanly to 128 when 320 stream fails`() = runBlocking {
+        val requested = mutableListOf<String>()
+        val gateway = object : KugouPlaybackGateway {
+            override suspend fun getPrivilege(hash: String) = KugouPrivilege(
+                playable = true,
+                trial = false,
+                qualities = listOf("128", "320", "flac"),
+                qualityHashes = mapOf("128" to "H128", "320" to "H320", "flac" to "HFLAC"),
+            )
+
+            override suspend fun getSongUrl(hash: String, quality: String): KugouStream {
+                requested += quality
+                if (quality == "320") throw java.io.IOException("vip required")
+                return KugouStream("https://webfs.kugou.com/song128.mp3", "audio/mpeg", quality)
+            }
+        }
+        val resolved = KugouDirectPlaybackResolver(gateway, preferredQuality = { "320" })
+            .resolve(remoteTrack("auto"))
+        assertEquals("128", resolved.quality)
+        assertEquals(listOf("320", "128"), requested)
+        assertEquals(listOf("128", "320", "flac"), resolved.track.qualities)
+    }
+
     private fun remoteTrack(preferred: String) = QueueTrack(
         id = "track-1",
         title = "Track",
