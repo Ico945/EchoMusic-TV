@@ -1,6 +1,6 @@
 package com.kutv.music.ui
 
-import android.view.SurfaceView
+import android.view.TextureView
 import android.view.KeyEvent as RemoteKey
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -269,15 +269,15 @@ internal fun NativeMvScreen(
                 val width = minOf(maxWidth, maxHeight * aspect)
                 AndroidView(
                     factory = {
-                        SurfaceView(it).apply {
+                        TextureView(it).apply {
                             isFocusable = false
-                            player.setVideoSurfaceView(this)
+                            player.setVideoTextureView(this)
                         }
                     },
                     modifier = Modifier
                         .size(width, width / aspect)
                         .then(if (firstFrame && playing) Modifier.testTag("mv-playing-frame") else Modifier),
-                    onRelease = { player.clearVideoSurfaceView(it) },
+                    onRelease = { player.clearVideoTextureView(it) },
                 )
             }
 

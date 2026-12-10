@@ -130,7 +130,7 @@ class KugouBrowseDomain(
             if (kind == ContentKind.SONG) {
                 rememberTracks(mapper.cardsFromTracks(json))
             }
-            mapper.cardPage(json, kind, category.toIdPrefix())
+            mapper.cardPage(json, kind, category.toIdPrefix(), requestedPage = page)
         }
 
     private fun parseCursor(cursor: String?): Int =

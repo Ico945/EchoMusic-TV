@@ -251,7 +251,6 @@ internal fun NowPlayingScreen(
 
             val lyricFocusRequester = remember { FocusRequester() }
             val canBrowseLyrics = !queue && player.lyrics.isNotEmpty()
-            val centeredStage = !queue && player.lyrics.isEmpty()
 
             var burnInStep by remember { mutableIntStateOf(0) }
             LaunchedEffect(hidden) {
@@ -259,27 +258,25 @@ internal fun NowPlayingScreen(
                     burnInStep = 0
                 } else {
                     while (true) {
-                        delay(45_000L)
+                        delay(60_000L)
                         burnInStep = (burnInStep + 1) % 4
                     }
                 }
             }
             val pixelShiftTargetX = when {
-                !hidden -> 0.dp
-                burnInStep == 0 -> (-5).dp
-                burnInStep == 1 -> 5.dp
-                burnInStep == 2 -> 4.dp
-                else -> (-4).dp
+                !hidden || burnInStep == 0 -> 0.dp
+                burnInStep == 1 -> (-3).dp
+                burnInStep == 2 -> 3.dp
+                else -> 2.dp
             }
             val pixelShiftTargetY = when {
-                !hidden -> 0.dp
-                burnInStep == 0 -> (-3).dp
-                burnInStep == 1 -> 3.dp
-                burnInStep == 2 -> (-4).dp
-                else -> 4.dp
+                !hidden || burnInStep == 0 -> 0.dp
+                burnInStep == 1 -> (-2).dp
+                burnInStep == 2 -> 2.dp
+                else -> (-3).dp
             }
-            val pixelShiftX by animateDpAsState(pixelShiftTargetX, tween(1_200), label = "oled-shift-x")
-            val pixelShiftY by animateDpAsState(pixelShiftTargetY, tween(1_200), label = "oled-shift-y")
+            val pixelShiftX by animateDpAsState(pixelShiftTargetX, tween(2_000), label = "oled-shift-x")
+            val pixelShiftY by animateDpAsState(pixelShiftTargetY, tween(2_000), label = "oled-shift-y")
 
             Row(
                 Modifier
@@ -292,7 +289,7 @@ internal fun NowPlayingScreen(
                 horizontalArrangement = Arrangement.spacedBy(42.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // 左侧唱片舞台与播控区（纯音乐无歌词时自动居中舒展）
+                // 左侧唱片舞台与播控区（固定左右分栏比例，切歌与开关队列零横向跳动）
                 val immersion by animateFloatAsState(
                     targetValue = if (hidden) 1f else 0f,
                     animationSpec = tween(380, easing = FastOutSlowInEasing),
@@ -303,7 +300,7 @@ internal fun NowPlayingScreen(
                 val controlsShiftPx = with(density) { (18.dp * immersion).toPx() }
 
                 Column(
-                    if (centeredStage) Modifier.widthIn(max = 640.dp).fillMaxWidth(0.76f) else Modifier.weight(1f),
+                    Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
                 ) {
@@ -388,34 +385,6 @@ internal fun NowPlayingScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(TvSpace.XS),
                             ) {
-                                if (player.buffering) {
-                                    Box(
-                                        Modifier
-                                            .background(glass.accentSoft, pillShape)
-                                            .padding(horizontal = TvSpace.SM, vertical = 3.dp),
-                                    ) {
-                                        Text(
-                                            text = "缓冲中…",
-                                            color = glass.accent,
-                                            fontSize = TvType.Body,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                }
-                                if (centeredStage) {
-                                    Box(
-                                        Modifier
-                                            .background(glass.surfaceQuiet, pillShape)
-                                            .padding(horizontal = TvSpace.SM, vertical = 3.dp)
-                                            .testTag("player-lyrics"),
-                                    ) {
-                                        Text(
-                                            text = "纯音乐或暂无同步歌词",
-                                            color = glass.secondary,
-                                            fontSize = TvType.Body,
-                                        )
-                                    }
-                                }
                                 GlassAction(
                                     onClick = {
                                         val idx = qualityChoices.indexOf(activeQuality)
@@ -485,161 +454,157 @@ internal fun NowPlayingScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
                     ) {
-                        if (!hidden || opacity > 0f) {
-                            fun Modifier.anchor(r: FocusRequester) =
-                                focusRequester(r).onFocusChanged { if (it.isFocused) last = r }
+                        fun Modifier.anchor(r: FocusRequester) =
+                            focusRequester(r).onFocusChanged { if (it.isFocused) last = r }
 
-                            SeekProgressBar(
-                                trackId = track.id,
-                                fallbackPositionMs = player.positionMs,
-                                positionFlow = positionFlow,
-                                durationMs = player.durationMs,
-                                isPlaying = player.isPlaying,
-                                toggle = toggle,
-                                seekTo = seekTo,
-                                onInteraction = { epoch++ },
-                                modifier = Modifier.anchor(slider),
+                        SeekProgressBar(
+                            trackId = track.id,
+                            fallbackPositionMs = player.positionMs,
+                            positionFlow = positionFlow,
+                            durationMs = player.durationMs,
+                            isPlaying = player.isPlaying,
+                            buffering = player.buffering,
+                            toggle = toggle,
+                            seekTo = seekTo,
+                            onInteraction = { epoch++ },
+                            modifier = Modifier.anchor(slider),
+                        )
+
+                        // 上排居中主播控：[ 上一首 — 纯白高亮播放/暂停 — 下一首 ]
+                        val playPulse = if (player.buffering) {
+                            val transition = rememberInfiniteTransition(label = "play-buffer")
+                            transition.animateFloat(
+                                initialValue = 1f,
+                                targetValue = 0.62f,
+                                animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+                                label = "play-buffer-alpha",
+                            ).value
+                        } else 1f
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(TvSpace.LG),
+                        ) {
+                            ActionIcon(
+                                label = "上一首",
+                                icon = R.drawable.ic_prev,
+                                modifier = Modifier.size(42.dp).anchor(buttons[0]),
+                                surfaceStyle = SurfaceStyle.NONE,
+                                onClick = previous,
                             )
-
-                            // 上排居中主播控：[ 上一首 — 纯白高亮播放/暂停 — 下一首 ]
-                            val playPulse = if (player.buffering) {
-                                val transition = rememberInfiniteTransition(label = "play-buffer")
-                                transition.animateFloat(
-                                    initialValue = 1f,
-                                    targetValue = 0.62f,
-                                    animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-                                    label = "play-buffer-alpha",
-                                ).value
-                            } else 1f
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(TvSpace.LG),
+                            GlassAction(
+                                onClick = toggle,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .graphicsLayer { alpha = playPulse }
+                                    .anchor(play)
+                                    .testTag("player-play"),
+                                surfaceStyle = SurfaceStyle.PURE_LIGHT,
                             ) {
-                                ActionIcon(
-                                    label = "上一首",
-                                    icon = R.drawable.ic_prev,
-                                    modifier = Modifier.size(42.dp).anchor(buttons[0]),
-                                    surfaceStyle = SurfaceStyle.NONE,
-                                    onClick = previous,
-                                )
-                                GlassAction(
-                                    onClick = toggle,
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .graphicsLayer { alpha = playPulse }
-                                        .anchor(play)
-                                        .testTag("player-play"),
-                                    surfaceStyle = SurfaceStyle.PURE_LIGHT,
-                                ) {
-                                    Icon(
-                                        painter = painterResource(
-                                            if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play
-                                        ),
-                                        contentDescription = if (player.isPlaying) "暂停" else "播放",
-                                        modifier = Modifier.size(23.dp),
-                                        tint = glass.pureControlInk,
-                                    )
-                                }
-                                ActionIcon(
-                                    label = "下一首",
-                                    icon = R.drawable.ic_next,
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .anchor(buttons[1])
-                                        .focusProperties {
-                                            if (canBrowseLyrics) right = lyricFocusRequester
-                                        },
-                                    surfaceStyle = SurfaceStyle.NONE,
-                                    onClick = next,
+                                Icon(
+                                    painter = painterResource(
+                                        if (player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play
+                                    ),
+                                    contentDescription = if (player.isPlaying) "暂停" else "播放",
+                                    modifier = Modifier.size(23.dp),
+                                    tint = glass.pureControlInk,
                                 )
                             }
-
-                            // 下排居中固定槽位次级控制：[ 循环 / 收藏 / MV / 随机 / 队列 ]
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                ActionIcon(
-                                    label = listOf("顺序播放", "单曲循环", "列表循环")
-                                        .getOrElse(player.repeatMode) { "顺序播放" },
-                                    icon = if (player.repeatMode == 1) R.drawable.ic_repeat_one else R.drawable.ic_repeat,
-                                    modifier = Modifier.size(36.dp).anchor(buttons[2]),
-                                    selected = player.repeatMode != 0,
-                                    surfaceStyle = if (player.repeatMode != 0) SurfaceStyle.RAISED else SurfaceStyle.NONE,
-                                ) {
-                                    repeatTriggeredByUser = true
-                                    mode()
-                                }
-                                val liked = actions != null && track.favoriteKey() in actions.favorites
-                                ActionIcon(
-                                    label = if (liked) "取消收藏" else "收藏",
-                                    icon = if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart,
-                                    modifier = Modifier.size(36.dp).anchor(buttons[3]),
-                                    selected = liked,
-                                    surfaceStyle = if (liked) SurfaceStyle.RAISED else SurfaceStyle.NONE,
-                                ) {
-                                    if (actions != null) {
-                                        restoreTarget = last
-                                        actions.favorite(track)
-                                    }
-                                }
-                                val hasMv = !track.mvId.isNullOrBlank()
-                                ActionIcon(
-                                    label = if (hasMv) "切换 MV" else "暂无 MV",
-                                    icon = R.drawable.ic_mv,
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .graphicsLayer { alpha = if (hasMv) 1f else 0.42f }
-                                        .anchor(buttons[4]),
-                                    surfaceStyle = SurfaceStyle.NONE,
-                                ) {
-                                    if (hasMv && actions != null) {
-                                        restoreTarget = last
-                                        actions.mv(track)
-                                    } else {
-                                        showPlayerToast("当前歌曲暂无 MV")
-                                    }
-                                }
-                                GlassAction(
-                                    onClick = {
-                                        shuffleQueue()
-                                        showPlayerToast("已随机打乱待播队列")
+                            ActionIcon(
+                                label = "下一首",
+                                icon = R.drawable.ic_next,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .anchor(buttons[1])
+                                    .focusProperties {
+                                        if (canBrowseLyrics) right = lyricFocusRequester
                                     },
-                                    modifier = Modifier.heightIn(min = 36.dp),
-                                    surfaceStyle = SurfaceStyle.NONE,
-                                    shapeOverride = pillShape,
-                                ) {
-                                    Text(
-                                        text = "随机",
-                                        color = glass.secondary,
-                                        fontSize = TvType.Body,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = TvSpace.SM, vertical = 4.dp),
-                                    )
-                                }
-                                ActionIcon(
-                                    label = "播放队列",
-                                    icon = R.drawable.ic_queue,
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .anchor(listButton)
-                                        .focusProperties {
-                                            if (canBrowseLyrics) right = lyricFocusRequester
-                                        },
-                                    selected = queue,
-                                    surfaceStyle = if (queue) SurfaceStyle.RAISED else SurfaceStyle.NONE,
-                                ) { queue = !queue }
+                                surfaceStyle = SurfaceStyle.NONE,
+                                onClick = next,
+                            )
+                        }
+
+                        // 下排居中固定槽位次级控制：[ 循环 / 收藏 / MV / 随机 / 队列 ]
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            ActionIcon(
+                                label = listOf("顺序播放", "单曲循环", "列表循环")
+                                    .getOrElse(player.repeatMode) { "顺序播放" },
+                                icon = if (player.repeatMode == 1) R.drawable.ic_repeat_one else R.drawable.ic_repeat,
+                                modifier = Modifier.size(36.dp).anchor(buttons[2]),
+                                selected = player.repeatMode != 0,
+                                surfaceStyle = if (player.repeatMode != 0) SurfaceStyle.RAISED else SurfaceStyle.NONE,
+                            ) {
+                                repeatTriggeredByUser = true
+                                mode()
                             }
-                        } else {
-                            Spacer(Modifier.height((154f * LocalFontScale.current.factor).dp))
+                            val liked = actions != null && track.favoriteKey() in actions.favorites
+                            ActionIcon(
+                                label = if (liked) "取消收藏" else "收藏",
+                                icon = if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart,
+                                modifier = Modifier.size(36.dp).anchor(buttons[3]),
+                                selected = liked,
+                                surfaceStyle = if (liked) SurfaceStyle.RAISED else SurfaceStyle.NONE,
+                            ) {
+                                if (actions != null) {
+                                    restoreTarget = last
+                                    actions.favorite(track)
+                                }
+                            }
+                            val hasMv = !track.mvId.isNullOrBlank()
+                            ActionIcon(
+                                label = if (hasMv) "切换 MV" else "暂无 MV",
+                                icon = R.drawable.ic_mv,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .graphicsLayer { alpha = if (hasMv) 1f else 0.42f }
+                                    .anchor(buttons[4]),
+                                surfaceStyle = SurfaceStyle.NONE,
+                            ) {
+                                if (hasMv && actions != null) {
+                                    restoreTarget = last
+                                    actions.mv(track)
+                                } else {
+                                    showPlayerToast("当前歌曲暂无 MV")
+                                }
+                            }
+                            GlassAction(
+                                onClick = {
+                                    shuffleQueue()
+                                    showPlayerToast("已随机打乱待播队列")
+                                },
+                                modifier = Modifier.heightIn(min = 36.dp),
+                                surfaceStyle = SurfaceStyle.NONE,
+                                shapeOverride = pillShape,
+                            ) {
+                                Text(
+                                    text = "随机",
+                                    color = glass.secondary,
+                                    fontSize = TvType.Body,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = TvSpace.SM, vertical = 4.dp),
+                                )
+                            }
+                            ActionIcon(
+                                label = "播放队列",
+                                icon = R.drawable.ic_queue,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .anchor(listButton)
+                                    .focusProperties {
+                                        if (canBrowseLyrics) right = lyricFocusRequester
+                                    },
+                                selected = queue,
+                                surfaceStyle = if (queue) SurfaceStyle.RAISED else SurfaceStyle.NONE,
+                            ) { queue = !queue }
                         }
                     }
                 }
 
-                // 右侧歌词 / 播放队列舞台（纯音乐无歌词且非队列时隐藏右侧，让主舞台居中）
-                if (!centeredStage) {
-                    Box(Modifier.weight(1.12f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
-                        if (queue) {
+                // 右侧歌词 / 播放队列舞台
+                Box(Modifier.weight(1.12f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                    if (queue) {
                         val entry = remember { FocusRequester() }
                         val state = rememberLazyListState(initialFirstVisibleItemIndex = player.queueIndex.coerceAtLeast(0))
                         Column(Modifier.fillMaxSize()) {
@@ -780,7 +745,6 @@ internal fun NowPlayingScreen(
                             onInteraction = { epoch++ },
                         )
                     }
-                    }
                 }
             }
 
@@ -818,6 +782,7 @@ private fun SeekProgressBar(
     positionFlow: StateFlow<Long>?,
     durationMs: Long,
     isPlaying: Boolean,
+    buffering: Boolean,
     toggle: () -> Unit,
     seekTo: (String, Long) -> Unit,
     onInteraction: () -> Unit,
@@ -945,14 +910,18 @@ private fun SeekProgressBar(
                 )
             }
         }
-        if (seekFocused) {
-            Text(
-                text = "◀ 快退 · 确认${if (isPlaying) "暂停" else "播放"} · 快进 ▶",
-                color = glass.secondary,
-                fontSize = TvType.Body,
-                maxLines = 1,
-            )
-        }
+        val showHint = seekFocused || buffering
+        Text(
+            text = when {
+                seekFocused -> "◀ 快退 · 确认${if (isPlaying) "暂停" else "播放"} · 快进 ▶"
+                buffering -> "正在缓冲音频…"
+                else -> " "
+            },
+            color = if (buffering && !seekFocused) glass.accent else glass.secondary,
+            fontSize = TvType.Body,
+            maxLines = 1,
+            modifier = Modifier.graphicsLayer { alpha = if (showHint) 1f else 0f },
+        )
     }
 }
 
@@ -1117,26 +1086,7 @@ private fun LyricPane(
                         label = "lyric-alpha",
                     )
                     // 固定排版字号与行高，仅用 GPU graphicsLayer 驱动缩放与透明，杜绝换行重排掉帧
-                    Row(
-                        Modifier.height(lineHeight).fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(TvSpace.SM),
-                    ) {
-                        if (isBrowsedLine) {
-                            Box(
-                                Modifier
-                                    .background(glass.accentSoft, pillShape)
-                                    .padding(horizontal = TvSpace.SM, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = "${clockTime(line.startMs)} 确认跳转",
-                                    color = glass.accent,
-                                    fontSize = TvType.Body,
-                                    fontWeight = FontWeight.SemiBold,
-                                    style = TvType.TabularStyle,
-                                )
-                            }
-                        }
+                    Box(Modifier.height(lineHeight).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                         Text(
                             text = line.text,
                             color = if (isBrowsedLine) glass.accent else glass.ink,
@@ -1145,7 +1095,7 @@ private fun LyricPane(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).graphicsLayer {
+                            modifier = Modifier.graphicsLayer {
                                 scaleX = scale
                                 scaleY = scale
                                 this.alpha = alpha
@@ -1153,6 +1103,25 @@ private fun LyricPane(
                             },
                         )
                     }
+                }
+            }
+            val browsedLine = if (browsingFocused) browsingIndex?.let(lines::getOrNull) else null
+            if (browsedLine != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = TvSpace.SM)
+                        .background(glass.base.copy(alpha = 0.88f), pillShape)
+                        .glassSurface(pillShape, selected = true)
+                        .padding(horizontal = TvSpace.MD, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "${clockTime(browsedLine.startMs)} · 按确认键跳转",
+                        color = glass.accent,
+                        fontSize = TvType.Body,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TvType.TabularStyle,
+                    )
                 }
             }
         }

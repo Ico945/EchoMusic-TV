@@ -65,6 +65,7 @@ internal fun RepositorySearchScreen(
     var category by rememberSaveable { mutableStateOf(SearchCategory.SONG) }
     var collection by rememberSaveable { mutableStateOf<String?>(null) }
     var title by rememberSaveable { mutableStateOf("") }
+    var collectionArtwork by rememberSaveable { mutableStateOf("") }
     var originCardId by rememberSaveable { mutableStateOf("") }
     var returningFromCollection by rememberSaveable { mutableStateOf(false) }
     val focus = LocalShellFocus.current
@@ -115,6 +116,7 @@ internal fun RepositorySearchScreen(
             kind = if (category == SearchCategory.ALBUM) ContentKind.ALBUM else ContentKind.PLAYLIST,
             id = collection!!,
             title = title,
+            artworkUrl = collectionArtwork,
             onPlayAll = onPlayAll,
             play = onPlay,
         )
@@ -143,7 +145,7 @@ internal fun RepositorySearchScreen(
     ) {
         // 左侧遥控器极简键盘区
         Column(
-            Modifier.weight(0.84f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = TvSpace.XS),
+            Modifier.weight(0.84f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
             verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
         ) {
             Text(
@@ -456,6 +458,7 @@ internal fun RepositorySearchScreen(
                                 returningFromCollection = false
                                 collection = c.detailId ?: c.id
                                 title = c.title
+                                collectionArtwork = c.artworkUrl
                                 focus?.pendingEntry = true
                             },
                             footer = footer,

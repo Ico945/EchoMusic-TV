@@ -95,14 +95,7 @@ internal fun MiniPlayer(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (buffering) {
-                            Text(
-                                text = "缓冲中",
-                                color = glass.accent,
-                                fontSize = TvType.Body,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        } else if (isPlaying) {
+                        if (isPlaying) {
                             EqualizerBars(active = true, color = glass.accent)
                         }
                     }

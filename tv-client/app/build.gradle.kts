@@ -26,8 +26,8 @@ android {
         applicationId = "com.kutv.music"
         minSdk = 26 // Android 8.0，覆盖绝大多数 TV
         targetSdk = 35
-        versionCode = 32
-        versionName = "0.5.0-native.12"
+        versionCode = 33
+        versionName = "0.5.0-native.13"
         // P1（第十轮）：androidTest 正确 Runner（否则 AndroidJUnit4 测试无法被设备发现/运行）
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -42,6 +42,7 @@ internal fun SongList(
     hasMore: Boolean = false,
     focusPlayAllFirst: Boolean = true,
     headerDetail: ContentDetail? = null,
+    artworkUrl: String = "",
     play: (Track, List<Track>) -> Unit,
 ) {
     if (tracks.isEmpty() && footer == null) {
@@ -84,15 +85,17 @@ internal fun SongList(
     ) {
         // 页头始终占单个 item，保证定位索引（如 DailySelectionTest 第 30 项）稳定
         item {
-            Column(Modifier.fillMaxWidth()) {
-                if (headerDetail != null) {
-                    DetailHeroBanner(headerDetail)
-                }
-                when {
-                    onPlayAll == null -> DetailTitle(title)
-                    focusPlayAllFirst -> DailySelectionHeader(title, tracks.size, onPlayAll)
-                    else -> CollectionListHeader(title, tracks.size, hasMore, onPlayAll)
-                }
+            when {
+                onPlayAll == null -> DetailTitle(title)
+                focusPlayAllFirst -> DailySelectionHeader(title, tracks.size, onPlayAll)
+                else -> CollectionListHeader(
+                    title = title,
+                    count = tracks.size,
+                    hasMore = hasMore,
+                    headerDetail = headerDetail,
+                    artworkUrl = artworkUrl,
+                    playAll = onPlayAll,
+                )
             }
         }
         itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
@@ -149,12 +152,41 @@ private fun DailySelectionHeader(title: String, count: Int, playAll: () -> Unit)
 }
 
 @Composable
-private fun CollectionListHeader(title: String, count: Int, hasMore: Boolean, playAll: () -> Unit) {
+private fun CollectionListHeader(
+    title: String,
+    count: Int,
+    hasMore: Boolean,
+    headerDetail: ContentDetail?,
+    artworkUrl: String,
+    playAll: () -> Unit,
+) {
+    val resolvedArt = artworkUrl.ifBlank { headerDetail?.artworkUrl.orEmpty() }
+    val subtitleMeta = when (headerDetail) {
+        is ArtistDetail -> headerDetail.summary
+        is AlbumDetail -> listOf(headerDetail.artist, headerDetail.publishDate)
+            .filter(String::isNotBlank)
+            .joinToString(" · ")
+        is PlaylistDetail -> headerDetail.creator?.nickname?.takeIf(String::isNotBlank)
+            ?.let { "创建者：$it" }
+            ?: headerDetail.introduction
+        else -> ""
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = TvSpace.XS, vertical = TvSpace.SM),
         horizontalArrangement = Arrangement.spacedBy(TvSpace.LG),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (resolvedArt.isNotBlank()) {
+            val artShape = if (headerDetail is ArtistDetail) CircleShape else RoundedCornerShape(TvRadius.MD)
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .clip(artShape)
+                    .background(glass.surfaceRaised),
+            ) {
+                AsyncArtwork(resolvedArt, Modifier.fillMaxSize())
+            }
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
             Text(
                 text = title,
@@ -165,18 +197,17 @@ private fun CollectionListHeader(title: String, count: Int, hasMore: Boolean, pl
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvSpace.XS),
-            ) {
-                Text(
-                    text = if (hasMore) "已加载 $count 首，播放时自动加载全部" else "共 $count 首歌曲",
-                    color = glass.secondary,
-                    fontSize = TvType.Body,
-                    lineHeight = TvType.BodyLine,
-                    style = TvType.TabularStyle,
-                )
-            }
+            val countText = if (hasMore) "已加载 $count 首，播放时自动加载全部" else "共 $count 首歌曲"
+            val summaryText = if (subtitleMeta.isNotBlank()) "$countText · $subtitleMeta" else countText
+            Text(
+                text = summaryText,
+                color = glass.secondary,
+                fontSize = TvType.Body,
+                lineHeight = TvType.BodyLine,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TvType.TabularStyle,
+            )
         }
         GlassButton(
             onClick = playAll,
@@ -186,65 +217,6 @@ private fun CollectionListHeader(title: String, count: Int, hasMore: Boolean, pl
             Icon(painterResource(R.drawable.ic_play), null, Modifier.size(16.dp), tint = glass.onAccent)
             Spacer(Modifier.width(TvSpace.XS))
             Text("播放全部", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-@Composable
-private fun DetailHeroBanner(detail: ContentDetail) {
-    val (metaLine, introLine, circular) = when (detail) {
-        is ArtistDetail -> Triple("歌手精选", detail.summary, true)
-        is AlbumDetail -> Triple(
-            listOf(detail.artist, detail.publishDate).filter(String::isNotBlank).joinToString(" · "),
-            detail.introduction,
-            false,
-        )
-        is PlaylistDetail -> Triple(
-            detail.creator?.nickname?.takeIf(String::isNotBlank)?.let { "创建者：$it" }.orEmpty(),
-            detail.introduction,
-            false,
-        )
-        else -> Triple("", "", false)
-    }
-    if (detail.artworkUrl.isBlank() && metaLine.isBlank() && introLine.isBlank()) return
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = TvSpace.XS, vertical = TvSpace.XS)
-            .background(glass.surfaceQuiet, RoundedCornerShape(TvRadius.LG))
-            .padding(TvSpace.MD),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
-    ) {
-        if (detail.artworkUrl.isNotBlank()) {
-            AsyncArtwork(
-                url = detail.artworkUrl,
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(if (circular) CircleShape else RoundedCornerShape(TvRadius.MD)),
-            )
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
-            if (metaLine.isNotBlank()) {
-                Text(
-                    text = metaLine,
-                    color = glass.accent,
-                    fontSize = TvType.Body,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (introLine.isNotBlank()) {
-                Text(
-                    text = introLine,
-                    color = glass.secondary,
-                    fontSize = TvType.Body,
-                    lineHeight = TvType.BodyLine,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }

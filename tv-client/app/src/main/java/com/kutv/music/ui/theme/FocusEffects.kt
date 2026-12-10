@@ -126,48 +126,43 @@ fun Modifier.glassFocus(
             ambientShadowColor = colors.shadow
             spotShadowColor = colors.shadow
         }
-        .then(
-            if (focused && isolatedRing) {
-                Modifier.drawWithCache {
-                    val silhouette = Path().apply {
-                        addOutline(shape.createOutline(this@drawWithCache.size, layoutDirection, this@drawWithCache))
-                    }
-                    // 在按钮轮廓外部画出 3dp 隔离带 + 2.5dp 高对比外环（不依赖模糊）
-                    val outerRingStroke = Stroke(11.dp.toPx())
-                    val innerGapStroke = Stroke(6.dp.toPx())
-                    val ringColor = if (colors.dark) Color.White else colors.accent.copy(alpha = 0.88f)
-                    val gapColor = colors.base.copy(alpha = 0.94f)
-                    onDrawBehind {
+        .drawWithCache {
+            val outline = shape.createOutline(this.size, layoutDirection, this)
+            val silhouette = Path().apply { addOutline(outline) }
+            val outerRingStroke = Stroke(11.dp.toPx())
+            val innerGapStroke = Stroke(6.dp.toPx())
+            val darkGlowStrokes = listOf(12.dp, 7.dp, 3.dp).map { Stroke(it.toPx()) }
+            val ringStroke = Stroke(3.dp.toPx())
+            val outerRingColor = if (colors.dark) Color.White else colors.accent.copy(alpha = 0.88f)
+            val gapColor = colors.base.copy(alpha = 0.94f)
+            onDrawWithContent {
+                val progress = fraction.value
+                if (progress > 0.001f) {
+                    if (isolatedRing) {
                         clipPath(silhouette, ClipOp.Difference) {
-                            drawPath(silhouette, ringColor.copy(alpha = fraction.value), style = outerRingStroke)
-                            drawPath(silhouette, gapColor.copy(alpha = fraction.value), style = innerGapStroke)
+                            drawPath(silhouette, outerRingColor.copy(alpha = progress), style = outerRingStroke)
+                            drawPath(silhouette, gapColor.copy(alpha = progress), style = innerGapStroke)
                         }
-                    }
-                }
-            } else if (focused && colors.dark) {
-                Modifier.drawWithCache {
-                    val silhouette = Path().apply {
-                        addOutline(shape.createOutline(this@drawWithCache.size, layoutDirection, this@drawWithCache))
-                    }
-                    val strokes = listOf(12.dp, 7.dp, 3.dp).map { Stroke(it.toPx()) }
-                    onDrawBehind {
+                    } else if (colors.dark) {
                         clipPath(silhouette, ClipOp.Difference) {
-                            for (stroke in strokes) {
+                            for (stroke in darkGlowStrokes) {
                                 drawPath(
                                     silhouette,
-                                    Color.White.copy(alpha = 0.032f * fraction.value),
+                                    Color.White.copy(alpha = 0.032f * progress),
                                     style = stroke,
                                 )
                             }
                         }
                     }
                 }
-            } else Modifier
-        )
-        .then(
-            if (focused && !isolatedRing) Modifier.border(1.5.dp, glow, shape)
-            else Modifier
-        )
+                drawContent()
+                if (progress > 0.001f && !isolatedRing) {
+                    clipPath(silhouette) {
+                        drawPath(silhouette, glow, alpha = progress, style = ringStroke)
+                    }
+                }
+            }
+        }
 }
 
 @Composable
@@ -209,17 +204,11 @@ internal fun GlassAction(
         SurfaceStyle.PURE_LIGHT -> Modifier.background(colors.pureControlBg, shape)
     }
 
-    val focusTintModifier = if (focused) {
-        when (resolvedStyle) {
-            SurfaceStyle.ACCENT -> Modifier.background(colors.accent, shape)
-            SurfaceStyle.PURE_LIGHT -> Modifier.background(colors.pureControlBg, shape)
-            else -> Modifier.background(
-                if (colors.dark) lerp(colors.surfaceFocused, LocalAlbumAccent.current, 0.08f)
-                else colors.surfaceFocused,
-                shape,
-            )
-        }
-    } else Modifier
+    val focusOverlayTint = when (resolvedStyle) {
+        SurfaceStyle.ACCENT -> colors.accent
+        SurfaceStyle.PURE_LIGHT -> colors.pureControlBg
+        else -> if (colors.dark) lerp(colors.surfaceFocused, LocalAlbumAccent.current, 0.08f) else colors.surfaceFocused
+    }
 
     val contentTint = when (resolvedStyle) {
         SurfaceStyle.ACCENT -> colors.onAccent
@@ -228,9 +217,8 @@ internal fun GlassAction(
     }
 
     val isolatedRing = resolvedStyle == SurfaceStyle.PURE_LIGHT || (!colors.dark && resolvedStyle == SurfaceStyle.ACCENT)
-    val lightSelectedBorder = if (!colors.dark && selected && !focused && resolvedStyle != SurfaceStyle.ACCENT && resolvedStyle != SurfaceStyle.PURE_LIGHT) {
-        Modifier.border(1.dp, colors.accent.copy(alpha = 0.65f), shape)
-    } else Modifier
+    val showLightSelectedBorder = !colors.dark && selected && !focused &&
+        resolvedStyle != SurfaceStyle.ACCENT && resolvedStyle != SurfaceStyle.PURE_LIGHT
     var longPressConsumed by remember { mutableStateOf(false) }
     val longPressModifier = if (onLongClick != null) {
         Modifier.onPreviewKeyEvent { keyEvent ->
@@ -274,8 +262,22 @@ internal fun GlassAction(
             }
             .glassFocus(focused, size, shape, isolatedRing = isolatedRing)
             .then(surfaceModifier)
-            .then(focusTintModifier)
-            .then(lightSelectedBorder)
+            .drawWithCache {
+                val outline = shape.createOutline(this.size, layoutDirection, this)
+                val silhouette = Path().apply { addOutline(outline) }
+                val selectedStroke = Stroke(2.dp.toPx())
+                val selectedBorderColor = colors.accent.copy(alpha = 0.65f)
+                onDrawBehind {
+                    if (focused) {
+                        drawPath(silhouette, focusOverlayTint)
+                    }
+                    if (showLightSelectedBorder) {
+                        clipPath(silhouette) {
+                            drawPath(silhouette, selectedBorderColor, style = selectedStroke)
+                        }
+                    }
+                }
+            }
             .clip(shape)
             .clickable(
                 remember { MutableInteractionSource() },

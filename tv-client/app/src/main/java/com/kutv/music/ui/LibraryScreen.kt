@@ -184,6 +184,7 @@ internal fun CollectionDetail(
     kind: ContentKind,
     id: String,
     title: String,
+    artworkUrl: String = "",
     onPlayAll: ((List<Track>, TrackPageContinuation?) -> Unit)? = null,
     play: (Track, List<Track>, TrackPageContinuation?) -> Unit,
 ) = key(kind, id) {
@@ -210,6 +211,7 @@ internal fun CollectionDetail(
             onPlayAll = if (onPlayAll != null && tracks.isNotEmpty()) ({ onPlayAll(tracks, continuation) }) else null,
             hasMore = nextCursor != null,
             headerDetail = headerDetail,
+            artworkUrl = artworkUrl,
             focusPlayAllFirst = false,
             play = { selected, list -> play(selected, list, continuation) },
         )
@@ -275,6 +277,7 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
     var section by rememberSaveable { mutableStateOf<LibrarySection?>(null) }
     var collection by rememberSaveable { mutableStateOf<String?>(null) }
     var collectionTitle by rememberSaveable { mutableStateOf("") }
+    var collectionArtwork by rememberSaveable { mutableStateOf("") }
     var originCardId by rememberSaveable { mutableStateOf("") }
     var returningToGrid by rememberSaveable { mutableStateOf(false) }
     val gridHolder = rememberSaveableStateHolder()
@@ -433,6 +436,7 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
             kind = if (active == LibrarySection.FAVORITE_ALBUMS) ContentKind.ALBUM else ContentKind.PLAYLIST,
             id = collection!!,
             title = collectionTitle,
+            artworkUrl = collectionArtwork,
             onPlayAll = { queueTracks, continuation -> model.playAll(queueTracks, continuation) },
             play = { track, queueTracks, continuation -> model.play(track, queueTracks, continuation) },
         )
@@ -495,6 +499,7 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
                                 returningToGrid = false
                                 collection = card.detailId ?: card.id
                                 collectionTitle = card.title
+                                collectionArtwork = card.artworkUrl
                                 focus?.pendingEntry = true
                             },
                             footer = footer,

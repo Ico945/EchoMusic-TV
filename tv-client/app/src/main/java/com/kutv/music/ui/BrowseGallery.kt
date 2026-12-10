@@ -59,16 +59,18 @@ internal fun BrowseDestination(
     var detail by rememberSaveable { mutableStateOf<Detail?>(null) }
     var id by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
+    var artwork by rememberSaveable { mutableStateOf("") }
     var origin by rememberSaveable { mutableStateOf("") }
     var returning by rememberSaveable { mutableStateOf(false) }
     val focus = LocalShellFocus.current
     val holder = rememberSaveableStateHolder()
 
-    fun open(type: Detail, key: String, label: String, anchor: String) {
+    fun open(type: Detail, key: String, label: String, anchor: String, art: String = "") {
         focus?.top()
         origin = anchor
         id = key
         title = label
+        artwork = art
         detail = type
         focus?.pendingEntry = true
     }
@@ -110,6 +112,7 @@ internal fun BrowseDestination(
                     onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks, continuation) }) else null,
                     hasMore = nextCursor != null,
                     headerDetail = artistDetail,
+                    artworkUrl = artwork,
                     play = { selected, list -> play(selected, list, continuation) },
                     focusPlayAllFirst = false,
                 )
@@ -138,6 +141,7 @@ internal fun BrowseDestination(
                     onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks, continuation) }) else null,
                     hasMore = nextCursor != null,
                     headerDetail = headerDetail,
+                    artworkUrl = artwork,
                     play = { selected, list -> play(selected, list, continuation) },
                     focusPlayAllFirst = false,
                 )
@@ -166,6 +170,7 @@ internal fun BrowseDestination(
                     card.detailId ?: card.id,
                     card.title,
                     tag,
+                    card.artworkUrl,
                 )
             }
             if (page == TopDestination.HOME) {
@@ -176,7 +181,7 @@ internal fun BrowseDestination(
                 DiscoveryGallery(
                     feeds = feeds,
                     repo = repo,
-                    chart = { chart, tag -> open(Detail.CHART, chart.id, chart.title, tag) },
+                    chart = { chart, tag -> open(Detail.CHART, chart.id, chart.title, tag, chart.artworkUrl) },
                     open = select,
                     tune = tune,
                     anchor = anchor,
@@ -405,7 +410,7 @@ private fun HomeGallery(
                 tune = tune,
                 first = daily.isEmpty() && lists.isEmpty() && albums.isEmpty() && newSongs.isEmpty(),
                 onPlayPrivateFm = onPlayPrivateFm,
-                firstHeroArt = daily.firstOrNull()?.artworkUri.orEmpty(),
+                firstHeroArt = "",
             )
         }
         if (!hasAnyContent) item {
@@ -431,7 +436,14 @@ private fun QuickCard(label: String, title: String, image: String, modifier: Mod
                 Modifier.padding(start = TvSpace.SM, end = TvSpace.XS),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(label, color = glass.accent, fontSize = TvType.Body, fontWeight = FontWeight.Medium)
+                Text(
+                    text = label,
+                    color = glass.accent,
+                    fontSize = TvType.Body,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 CardTitle(title)
             }
         }

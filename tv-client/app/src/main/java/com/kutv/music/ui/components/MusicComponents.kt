@@ -168,7 +168,7 @@ fun MediaPosterCard(
                 modifier = Modifier
                     .padding(horizontal = TvSpace.XXS)
                     .then(
-                        if (hasSubtitle && cardFocused) Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                        if (hasSubtitle) Modifier.basicMarquee(iterations = if (cardFocused) Int.MAX_VALUE else 0)
                         else Modifier
                     ),
             )

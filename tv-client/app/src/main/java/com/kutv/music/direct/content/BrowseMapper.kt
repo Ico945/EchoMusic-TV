@@ -42,7 +42,7 @@ object BrowseMapper {
         )
     }
 
-    fun cardPage(json: JSONObject, kind: ContentKind, idPrefix: String): PagedResult<ContentCard> {
+    fun cardPage(json: JSONObject, kind: ContentKind, idPrefix: String, requestedPage: Int? = null): PagedResult<ContentCard> {
         // newsong_publish returns data as an array, unlike search responses.
         val data = json.optJSONObject("data")
             ?: json.optJSONArray("data")?.let { JSONObject().put("list", it) }
@@ -55,7 +55,7 @@ object BrowseMapper {
             ContentKind.MV -> mvCards(data, idPrefix)
             ContentKind.USER -> emptyList()
         }
-        val page = optIntOrNull(data, "page")?.coerceAtLeast(1) ?: 1
+        val page = requestedPage?.coerceAtLeast(1) ?: optIntOrNull(data, "page")?.coerceAtLeast(1) ?: 1
         val total = optIntOrNull(data, "total")
         return PagedResult(
             items = items,
