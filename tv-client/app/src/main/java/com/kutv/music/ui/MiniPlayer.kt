@@ -2,11 +2,15 @@ package com.kutv.music.ui
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,9 +47,10 @@ internal fun MiniPlayer(
     positionFlow: StateFlow<Long>? = null,
     buffering: Boolean = false,
 ) {
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier
-            .fillMaxWidth(0.84f)
+            .fillMaxWidth(0.90f)
             .widthIn(max = 880.dp)
             .heightIn(min = 62.dp)
             .glassSurface(pillShape, selected = true)
@@ -65,6 +70,7 @@ internal fun MiniPlayer(
                 .weight(1f)
                 .heightIn(min = 48.dp)
                 .focusRequester(focus.mini)
+                .onFocusChanged { focused = it.isFocused }
                 .testTag("mini-player"),
             surfaceStyle = SurfaceStyle.NONE,
         ) {
@@ -93,15 +99,16 @@ internal fun MiniPlayer(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                            modifier = Modifier.weight(1f, fill = false)
+                                .then(if (focused) Modifier.basicMarquee(iterations = 2) else Modifier),
                         )
                         if (isPlaying) {
                             EqualizerBars(active = true, color = glass.accent)
                         }
                     }
                     Text(
-                        text = track.artists.joinToString(" · "),
-                        color = glass.secondary,
+                        text = if (focused) "确认进入全屏播放" else track.artists.joinToString(" · "),
+                        color = if (focused) glass.ink else glass.secondary,
                         fontSize = TvType.Body,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -142,7 +149,7 @@ private fun RowScope.MiniPlayerProgress(
     }
     Box(
         modifier
-            .height(3.dp)
+            .height(4.dp)
             .background(glass.hairline, pillShape)
     ) {
         val fraction = if (durationMs > 0) (activePos.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -178,11 +185,11 @@ private fun TransportIcon(
             targetValue = 0.55f,
             animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
             label = "mini-buffer-alpha",
-        ).value
-    } else 1f
+        )
+    } else null
     GlassAction(
         onClick = action,
-        modifier = Modifier.size(38.dp).graphicsLayer { alpha = pulse },
+        modifier = Modifier.size(38.dp).graphicsLayer { alpha = pulse?.value ?: 1f },
         surfaceStyle = if (primary) SurfaceStyle.PURE_LIGHT else SurfaceStyle.QUIET,
     ) {
         Icon(

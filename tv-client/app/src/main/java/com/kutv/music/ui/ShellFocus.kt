@@ -11,12 +11,22 @@ internal enum class FocusRegion { NAV, CONTENT, MINI }
 
 internal class ShellFocus {
     val tabs = TopDestination.tabs.associateWith { FocusRequester() }
+    val search = FocusRequester()
+    val settings = FocusRequester()
+    var page = TopDestination.HOME
+    val upTarget: FocusRequester
+        get() = when (page) {
+            TopDestination.SEARCH -> search
+            TopDestination.SETTINGS -> settings
+            else -> tabs.getValue(activeTab)
+        }
     val content = FocusRequester()
     val mini = FocusRequester()
     var activeTab = TopDestination.HOME
     var region by mutableStateOf(FocusRegion.NAV)
     var hasMini = false
     var current: FocusRequester? = null
+        private set
     var scrollToEntry: (() -> Unit)? = null
     var firstContent: FocusRequester? = null
     var pendingEntry = false
@@ -29,8 +39,17 @@ internal class ShellFocus {
         entryRevision++
         return tabs.getValue(activeTab).requestFocus()
     }
-    fun enterContent(): Boolean = lastContent?.takeIf(attached::contains)?.requestFocus() == true ||
-        firstContent?.requestFocus() == true || content.requestFocus()
+
+    private fun resumeContent(): Boolean = lastContent?.takeIf(attached::contains)?.requestFocus() == true
+
+    fun enterContent(): Boolean = resumeContent() || firstContent?.requestFocus() == true || content.requestFocus()
+
+    fun enterFromNav() {
+        if (resumeContent()) return
+        val start = scrollToEntry
+        if (start != null) start()
+        else if (firstContent?.requestFocus() != true && !content.requestFocus()) pendingEntry = true
+    }
 
     fun record(requester: FocusRequester, area: FocusRegion) {
         current = requester
@@ -64,14 +83,13 @@ internal fun Modifier.contentEdges(first: Boolean = false, last: Boolean = false
             if (shell.pendingEntry) {
                 withFrameNanos { }
                 if (shell.pendingEntry) {
-                    shell.pendingEntry = false
-                    firstAnchor.requestFocus()
+                    if (firstAnchor.requestFocus()) shell.pendingEntry = false
                 }
             }
         }
     }
     this.then(if (entry) Modifier.focusRequester(firstAnchor) else Modifier).focusProperties {
-        if (first && shell != null) up = shell.tabs.getValue(shell.activeTab)
+        if (first && shell != null) up = shell.upTarget
         if (last && shell?.hasMini == true) down = shell.mini
     }
 }

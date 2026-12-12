@@ -76,16 +76,19 @@ internal fun TopNav(
                     focus.entryRevision++
                     directional = true
                 }
+                if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionUp && focus.hasMini) {
+                    // A shortcut from any tab, even when the current shelf is very long.
+                    if (it.nativeKeyEvent.repeatCount == 0) focus.mini.requestFocus()
+                    return@onPreviewKeyEvent true
+                }
                 if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown) {
                     val target = hovered
                     if (target != null && target != page) {
                         directional = false
                         navigate(target)
                         focus.pendingEntry = true
-                    } else if (focus.scrollToEntry != null) {
-                        focus.scrollToEntry?.invoke()
-                    } else if (focus.firstContent?.requestFocus() != true && !focus.enterContent()) {
-                        focus.pendingEntry = true
+                    } else {
+                        focus.enterFromNav()
                     }
                     true
                 } else false
@@ -128,7 +131,8 @@ internal fun TopNav(
                 val selected = !accountOpen && item == page
                 Box(Modifier.focusRestorer(focus.tabs.getValue(item)).focusGroup()) {
                     GlassAction(
-                        onClick = { navigate(item) },
+                        // Confirm the tab without leaving the horizontal navigation chain.
+                        onClick = { directional = false; navigate(item) },
                         modifier = Modifier
                             .widthIn(min = 80.dp)
                             .heightIn(min = 36.dp)
@@ -139,12 +143,17 @@ internal fun TopNav(
                             .focusRequester(focus.tabs.getValue(item))
                             .testTag("top-nav-${item.name}"),
                         selected = selected,
-                        surfaceStyle = if (selected) SurfaceStyle.RAISED else SurfaceStyle.NONE,
-                        bottomIndicatorColor = if (selected) glass.accent else Color.Unspecified,
+                        isolatePrimary = false,
+                        surfaceStyle = when {
+                            hovered == item -> SurfaceStyle.PURE_LIGHT
+                            selected -> SurfaceStyle.RAISED
+                            else -> SurfaceStyle.NONE
+                        },
+                        bottomIndicatorColor = if (selected && hovered != item) glass.accent else Color.Unspecified,
                     ) {
                         Text(
                             text = item.label,
-                            color = if (selected) glass.ink else glass.secondary,
+                            color = if (hovered == item) glass.pureControlInk else if (selected) glass.ink else glass.secondary,
                             fontSize = TvType.Title,
                             lineHeight = TvType.TitleLine,
                             fontWeight = FontWeight.SemiBold,
@@ -166,6 +175,7 @@ internal fun TopNav(
                 label = "搜索",
                 icon = R.drawable.ic_nav_search,
                 tag = "search",
+                modifier = Modifier.focusRequester(focus.search),
                 selected = !accountOpen && page == TopDestination.SEARCH,
                 onClick = { navigate(TopDestination.SEARCH) },
             )
@@ -181,6 +191,7 @@ internal fun TopNav(
                 label = "设置",
                 icon = R.drawable.ic_nav_settings,
                 tag = "settings",
+                modifier = Modifier.focusRequester(focus.settings),
                 selected = !accountOpen && page == TopDestination.SETTINGS,
                 badgeAccent = updateAvailable,
                 onClick = { navigate(TopDestination.SETTINGS) },
@@ -204,7 +215,7 @@ internal fun TopNav(
                             color = glass.accent,
                         )
                         Text(
-                            text = "播放中",
+                            text = if (isPlaying) "播放中" else "已暂停",
                             color = glass.ink,
                             fontSize = TvType.Body,
                             fontWeight = FontWeight.SemiBold,
@@ -222,13 +233,14 @@ private fun NavIcon(
     icon: Int,
     tag: String,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     badgeOnline: Boolean = false,
     badgeAccent: Boolean = false,
     onClick: () -> Unit,
 ) {
     GlassAction(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .size(38.dp)
             .semantics { this.selected = selected }
             .testTag("top-nav-$tag"),

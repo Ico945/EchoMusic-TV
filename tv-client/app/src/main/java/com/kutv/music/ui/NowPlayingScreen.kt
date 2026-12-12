@@ -3,10 +3,11 @@ package com.kutv.music.ui
 import android.view.KeyEvent as RemoteKey
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
@@ -27,7 +28,6 @@ import com.kutv.music.R
 import com.kutv.music.application.playback.PlayerSnapshot
 import com.kutv.music.core.model.*
 import com.kutv.music.player.MusicSleepTimerRuntime
-import com.kutv.music.ui.components.TrackRow
 import com.kutv.music.ui.components.TvBannerToast
 import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.delay
@@ -68,7 +68,7 @@ internal fun FullscreenLayer(
     keepScreenOn: Boolean = false,
     body: @Composable () -> Unit,
 ) {
-    Dialog(
+    TvDialog(
         onDismissRequest = back,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
@@ -135,6 +135,8 @@ internal fun NowPlayingScreen(
     val listButton = remember { FocusRequester() }
     val slider = remember { FocusRequester() }
     val buttons = remember { List(5) { FocusRequester() } }
+    val qualityButton = remember { FocusRequester() }
+    val timerButton = remember { FocusRequester() }
     var last by remember { mutableStateOf(play) }
     var restoreTarget by remember { mutableStateOf(play) }
     var swallowed by remember { mutableIntStateOf(-1) }
@@ -175,6 +177,7 @@ internal fun NowPlayingScreen(
     }
 
     LaunchedEffect(epoch, player.isPlaying, queue, suspended) {
+        if (!player.isPlaying) hidden = false
         if (player.isPlaying && !queue && !suspended) {
             delay(10_000)
             restoreTarget = last
@@ -182,7 +185,7 @@ internal fun NowPlayingScreen(
         }
     }
 
-    val back = {
+    val back: () -> Unit = {
         when {
             queue -> {
                 queue = false
@@ -193,6 +196,11 @@ internal fun NowPlayingScreen(
     }
 
     FullscreenLayer(back, keepScreenOn = true) {
+        LaunchedEffect(track.mvId) {
+            if (!hidden && !queue && !suspended && track.mvId.isNullOrBlank() && last == buttons[4]) {
+                play.requestFocus()
+            }
+        }
         LaunchedEffect(hidden, queue, suspended) {
             if (!suspended && !queue) {
                 withFrameNanos { }
@@ -248,10 +256,30 @@ internal fun NowPlayingScreen(
             }
         ) {
             val effectiveArtwork = track.artworkUri.ifBlank { fallbackArtworkUri.orEmpty() }
-            AmbientBackground(albumPalette(effectiveArtwork))
+            val palette = albumPalette(effectiveArtwork)
+            AmbientBackground(palette, stage = true)
 
             val lyricFocusRequester = remember { FocusRequester() }
-            val canBrowseLyrics = !queue && player.lyrics.isNotEmpty()
+            val caption = remember(player.lyrics) { instrumentalCaption(player.lyrics) }
+            val rightTarget = when {
+                queue -> FocusRequester.Default
+                caption != null -> FocusRequester.Cancel
+                else -> lyricFocusRequester
+            }
+            // Read before Compose detaches the lyrics and assigns focus to another control.
+            val leavingLyrics = caption != null && last == lyricFocusRequester
+            LaunchedEffect(rightTarget) {
+                if (leavingLyrics) {
+                    if (restoreTarget == lyricFocusRequester) restoreTarget = play
+                    last = play
+                    if (!queue && !hidden && !suspended) {
+                        withFrameNanos { }
+                        play.requestFocus()
+                    }
+                }
+            }
+            fun Modifier.anchor(r: FocusRequester) =
+                focusRequester(r).onFocusChanged { if (it.isFocused) last = r }
 
             var burnInStep by remember { mutableIntStateOf(0) }
             LaunchedEffect(hidden) {
@@ -296,14 +324,16 @@ internal fun NowPlayingScreen(
                     animationSpec = tween(380, easing = FastOutSlowInEasing),
                     label = "player-immersion",
                 )
-                val density = androidx.compose.ui.platform.LocalDensity.current
-                val stageShiftPx = with(density) { (77.dp * immersion).toPx() }
-                val controlsShiftPx = with(density) { (18.dp * immersion).toPx() }
+                val opacity by animateFloatAsState(
+                    targetValue = if (hidden) 0f else 1f,
+                    animationSpec = tween(220),
+                    label = "player-controls",
+                )
 
                 Column(
                     Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
+                    verticalArrangement = Arrangement.spacedBy(TvSpace.XXS),
                 ) {
                     val coverScale by animateFloatAsState(
                         targetValue = if (player.isPlaying) 1f else 0.95f,
@@ -315,7 +345,7 @@ internal fun NowPlayingScreen(
                             .weight(1f)
                             .fillMaxWidth()
                             .graphicsLayer {
-                                translationY = stageShiftPx
+                                translationY = 98.dp.toPx() * immersion
                             },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
@@ -324,14 +354,17 @@ internal fun NowPlayingScreen(
                             Modifier.weight(1f).fillMaxWidth(),
                             contentAlignment = Alignment.BottomCenter,
                         ) {
-                            val totalCoverScale = coverScale * (1f + 0.06f * immersion)
                             Box(
                                 Modifier
                                     .size(minOf(maxWidth, maxHeight, 266.dp))
                                     .graphicsLayer {
-                                        scaleX = totalCoverScale
-                                        scaleY = totalCoverScale
+                                        scaleX = coverScale * (1f + 0.14f * immersion)
+                                        scaleY = scaleX
+                                        transformOrigin = TransformOrigin(0.5f, 1f)
+                                        shadowElevation = 10.dp.toPx()
+                                        shape = heroShape
                                     }
+                                    .border(1.dp, glass.edge, heroShape)
                                     .clip(heroShape)
                                     .background(glass.surfaceRaised)
                             ) {
@@ -350,6 +383,7 @@ internal fun NowPlayingScreen(
                         ) {
                             Text(
                                 text = track.displayTitle(),
+                                modifier = if (hidden) Modifier else Modifier.basicMarquee(iterations = 2),
                                 color = glass.ink,
                                 fontSize = 25.sp,
                                 lineHeight = 31.sp,
@@ -378,14 +412,17 @@ internal fun NowPlayingScreen(
                             val activeQualityState by rememberUpdatedState(activeQuality)
                             val qualityScope = rememberCoroutineScope()
                             var qualityRequestSeq by remember(track.id) { mutableIntStateOf(0) }
-                            var sleepMinutes by remember { mutableIntStateOf(0) }
-                            LaunchedEffect(hidden) {
-                                val activeTimer = MusicSleepTimerRuntime.timer
-                                if (activeTimer != null && activeTimer.endsAt <= System.currentTimeMillis()) {
-                                    sleepMinutes = 0
+                            var deadline by remember { mutableLongStateOf(MusicSleepTimerRuntime.timer?.endsAt ?: 0L) }
+                            val sleepMinutes by produceState(0, deadline) {
+                                while (true) {
+                                    val remaining = deadline - System.currentTimeMillis()
+                                    value = ((remaining + 59_999L) / 60_000L).toInt().coerceAtLeast(0)
+                                    if (remaining <= 0L) break
+                                    delay((remaining - 1) % 60_000L + 1)
                                 }
                             }
                             Row(
+                                Modifier.graphicsLayer { alpha = opacity }.focusProperties { canFocus = !hidden },
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(TvSpace.XS),
                             ) {
@@ -417,7 +454,8 @@ internal fun NowPlayingScreen(
                                             }
                                         }
                                     },
-                                    modifier = Modifier.heightIn(min = 28.dp),
+                                    modifier = Modifier.heightIn(min = 30.dp).anchor(qualityButton)
+                                        .focusProperties { down = slider },
                                     surfaceStyle = SurfaceStyle.QUIET,
                                     shapeOverride = pillShape,
                                 ) {
@@ -431,12 +469,11 @@ internal fun NowPlayingScreen(
                                 }
                                 GlassAction(
                                     onClick = {
-                                        val options = listOf(0, 15, 30, 60, 90)
-                                        val nextMin = options[(options.indexOf(sleepMinutes) + 1) % options.size]
+                                        val nextMin = listOf(15, 30, 60, 90).firstOrNull { it > sleepMinutes } ?: 0
                                         val timer = MusicSleepTimerRuntime.timer
                                         if (timer != null) {
                                             timer.setMinutes(nextMin)
-                                            sleepMinutes = nextMin
+                                            deadline = timer.endsAt
                                             showPlayerToast(
                                                 if (nextMin == 0) "已关闭睡眠定时" else "将在 $nextMin 分钟后暂停播放",
                                             )
@@ -444,44 +481,48 @@ internal fun NowPlayingScreen(
                                             showPlayerToast("播放服务尚未就绪")
                                         }
                                     },
-                                    modifier = Modifier.heightIn(min = 28.dp),
+                                    modifier = Modifier.heightIn(min = 30.dp).anchor(timerButton)
+                                        .focusProperties { down = slider },
                                     selected = sleepMinutes > 0,
                                     surfaceStyle = if (sleepMinutes > 0) SurfaceStyle.RAISED else SurfaceStyle.QUIET,
                                     shapeOverride = pillShape,
                                 ) {
-                                    val timerEnds = MusicSleepTimerRuntime.timer?.endsAt ?: 0L
-                                    val remainMin = ((timerEnds - System.currentTimeMillis()) / 60_000L).toInt().coerceAtLeast(1)
                                     Text(
-                                        text = if (sleepMinutes > 0 && timerEnds > System.currentTimeMillis()) "定时 ${remainMin}分" else "定时",
+                                        text = if (sleepMinutes > 0) "定时 ${sleepMinutes}分" else "定时",
                                         color = if (sleepMinutes > 0) glass.accent else glass.secondary,
                                         fontSize = TvType.Body,
                                         fontWeight = FontWeight.Medium,
                                         modifier = Modifier.padding(horizontal = TvSpace.SM, vertical = 2.dp),
                                     )
                                 }
+                                if (!track.mvId.isNullOrBlank() && actions != null) {
+                                    GlassAction(
+                                        onClick = {
+                                            restoreTarget = last
+                                            actions.mv(track)
+                                        },
+                                        modifier = Modifier.heightIn(min = 30.dp).anchor(buttons[4])
+                                            .focusProperties { down = slider },
+                                    ) {
+                                        Icon(painterResource(R.drawable.ic_mv), "切换 MV",
+                                            Modifier.padding(horizontal = TvSpace.SM).size(20.dp), tint = glass.ink)
+                                    }
+                                }
                             }
                         }
                     }
 
-                    val opacity by animateFloatAsState(
-                        targetValue = if (hidden) 0f else 1f,
-                        animationSpec = tween(220),
-                        label = "player-controls",
-                    )
                     Column(
                         Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
                                 alpha = opacity
-                                translationY = controlsShiftPx
+                                translationY = 18.dp.toPx() * immersion
                             }
                             .focusProperties { canFocus = !hidden },
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
+                        verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
                     ) {
-                        fun Modifier.anchor(r: FocusRequester) =
-                            focusRequester(r).onFocusChanged { if (it.isFocused) last = r }
-
                         SeekProgressBar(
                             trackId = track.id,
                             fallbackPositionMs = player.positionMs,
@@ -492,7 +533,7 @@ internal fun NowPlayingScreen(
                             toggle = toggle,
                             seekTo = seekTo,
                             onInteraction = { epoch++ },
-                            modifier = Modifier.anchor(slider),
+                            modifier = Modifier.anchor(slider).focusProperties { down = play; up = qualityButton },
                         )
 
                         // 上排居中主播控：[ 上一首 — 纯白高亮播放/暂停 — 下一首 ]
@@ -503,8 +544,8 @@ internal fun NowPlayingScreen(
                                 targetValue = 0.62f,
                                 animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
                                 label = "play-buffer-alpha",
-                            ).value
-                        } else 1f
+                            )
+                        } else null
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(TvSpace.LG),
@@ -520,8 +561,9 @@ internal fun NowPlayingScreen(
                                 onClick = toggle,
                                 modifier = Modifier
                                     .size(56.dp)
-                                    .graphicsLayer { alpha = playPulse }
+                                    .graphicsLayer { alpha = playPulse?.value ?: 1f }
                                     .anchor(play)
+                                    .focusProperties { up = slider; down = listButton }
                                     .testTag("player-play"),
                                 surfaceStyle = SurfaceStyle.PURE_LIGHT,
                             ) {
@@ -540,15 +582,13 @@ internal fun NowPlayingScreen(
                                 modifier = Modifier
                                     .size(42.dp)
                                     .anchor(buttons[1])
-                                    .focusProperties {
-                                        if (canBrowseLyrics) right = lyricFocusRequester
-                                    },
+                                    .focusProperties { right = rightTarget },
                                 surfaceStyle = SurfaceStyle.NONE,
                                 onClick = next,
                             )
                         }
 
-                        // 下排居中固定槽位次级控制：[ 循环 / 收藏 / MV / 随机 / 队列 ]
+                        // 队列在播放键正下方，打乱和清空只在队列内提供。
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -564,11 +604,33 @@ internal fun NowPlayingScreen(
                                 repeatTriggeredByUser = true
                                 mode()
                             }
+                            GlassAction(
+                                onClick = {
+                                    if (player.queue.isEmpty()) showPlayerToast("队列为空")
+                                    else if (queue) back() else queue = true
+                                },
+                                modifier = Modifier.heightIn(min = 38.dp).anchor(listButton)
+                                    .focusProperties { up = play }.testTag("player-queue"),
+                                selected = queue,
+                                surfaceStyle = if (queue) SurfaceStyle.RAISED else SurfaceStyle.QUIET,
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = TvSpace.SM),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(painterResource(R.drawable.ic_queue), "播放队列",
+                                        Modifier.size(18.dp), tint = glass.ink)
+                                    Text("队列 ${player.queue.size}", fontSize = TvType.Body, color = glass.ink,
+                                        style = TvType.TabularStyle, maxLines = 1)
+                                }
+                            }
                             val liked = actions != null && track.favoriteKey() in actions.favorites
                             ActionIcon(
                                 label = if (liked) "取消收藏" else "收藏",
                                 icon = if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart,
-                                modifier = Modifier.size(36.dp).anchor(buttons[3]),
+                                modifier = Modifier.size(36.dp).anchor(buttons[3])
+                                    .focusProperties { right = rightTarget },
                                 selected = liked,
                                 surfaceStyle = if (liked) SurfaceStyle.RAISED else SurfaceStyle.NONE,
                             ) {
@@ -577,52 +639,6 @@ internal fun NowPlayingScreen(
                                     actions.favorite(track)
                                 }
                             }
-                            val hasMv = !track.mvId.isNullOrBlank()
-                            ActionIcon(
-                                label = if (hasMv) "切换 MV" else "暂无 MV",
-                                icon = R.drawable.ic_mv,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .graphicsLayer { alpha = if (hasMv) 1f else 0.42f }
-                                    .anchor(buttons[4]),
-                                surfaceStyle = SurfaceStyle.NONE,
-                            ) {
-                                if (hasMv && actions != null) {
-                                    restoreTarget = last
-                                    actions.mv(track)
-                                } else {
-                                    showPlayerToast("当前歌曲暂无 MV")
-                                }
-                            }
-                            GlassAction(
-                                onClick = {
-                                    shuffleQueue()
-                                    showPlayerToast("已随机打乱待播队列")
-                                },
-                                modifier = Modifier.heightIn(min = 36.dp),
-                                surfaceStyle = SurfaceStyle.NONE,
-                                shapeOverride = pillShape,
-                            ) {
-                                Text(
-                                    text = "随机",
-                                    color = glass.secondary,
-                                    fontSize = TvType.Body,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = TvSpace.SM, vertical = 4.dp),
-                                )
-                            }
-                            ActionIcon(
-                                label = "播放队列",
-                                icon = R.drawable.ic_queue,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .anchor(listButton)
-                                    .focusProperties {
-                                        if (canBrowseLyrics) right = lyricFocusRequester
-                                    },
-                                selected = queue,
-                                surfaceStyle = if (queue) SurfaceStyle.RAISED else SurfaceStyle.NONE,
-                            ) { queue = !queue }
                         }
                     }
                 }
@@ -630,138 +646,24 @@ internal fun NowPlayingScreen(
                 // 右侧歌词 / 播放队列舞台
                 Box(Modifier.weight(1.12f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
                     if (queue) {
-                        val entry = remember { FocusRequester() }
-                        val state = rememberLazyListState(initialFirstVisibleItemIndex = player.queueIndex.coerceAtLeast(0))
-                        Column(Modifier.fillMaxSize()) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = TvSpace.SM, vertical = TvSpace.SM),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(TvSpace.SM),
-                            ) {
-                                Text(
-                                    text = "播放队列",
-                                    color = glass.ink,
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    text = if (player.queue.isNotEmpty()) {
-                                        "第 ${(player.queueIndex + 1).coerceIn(1, player.queue.size)} / ${player.queue.size} 首"
-                                    } else {
-                                        "共 0 首"
-                                    },
-                                    color = glass.secondary,
-                                    fontSize = TvType.Body,
-                                    style = TvType.TabularStyle,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (player.queue.size > 1) {
-                                    GlassAction(
-                                        onClick = {
-                                            shuffleQueue()
-                                            showPlayerToast("已随机打乱待播队列")
-                                        },
-                                        modifier = Modifier.heightIn(min = 32.dp).focusProperties { left = listButton },
-                                        surfaceStyle = SurfaceStyle.QUIET,
-                                        shapeOverride = pillShape,
-                                    ) {
-                                        Text(
-                                            text = "打乱",
-                                            color = glass.ink,
-                                            fontSize = TvType.Body,
-                                            modifier = Modifier.padding(horizontal = TvSpace.SM, vertical = 4.dp),
-                                        )
-                                    }
-                                    GlassAction(
-                                        onClick = {
-                                            clearPendingQueue()
-                                            showPlayerToast("已清空待播队列")
-                                        },
-                                        modifier = Modifier.heightIn(min = 32.dp),
-                                        surfaceStyle = SurfaceStyle.QUIET,
-                                        shapeOverride = pillShape,
-                                    ) {
-                                        Text(
-                                            text = "清空待播",
-                                            color = glass.secondary,
-                                            fontSize = TvType.Body,
-                                            modifier = Modifier.padding(horizontal = TvSpace.SM, vertical = 4.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            LazyColumn(
-                                state = state,
-                                modifier = Modifier.fillMaxSize().fadingListEdges(),
-                                contentPadding = browsePadding(),
-                                verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
-                            ) {
-                                itemsIndexed(player.queue, key = { index, t -> "${t.id}-$index" }) { index, t ->
-                                    val current = index == player.queueIndex.coerceAtLeast(0)
-                                    if (current) LaunchedEffect(Unit) {
-                                        withFrameNanos { }
-                                        entry.requestFocus()
-                                    }
-                                    val rowFocus = remember(t.id, index) { FocusRequester() }
-                                    val removeFocus = remember(t.id, index) { FocusRequester() }
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(TvSpace.XS),
-                                    ) {
-                                        TrackRow(
-                                            index = index,
-                                            track = t,
-                                            onClick = {
-                                                select(t)
-                                                queue = false
-                                                restoreTarget = listButton
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .focusRequester(rowFocus)
-                                                .then(if (current) Modifier.focusRequester(entry) else Modifier)
-                                                .focusProperties {
-                                                    left = listButton
-                                                    if (!current) right = removeFocus
-                                                },
-                                            inlineActions = false,
-                                            isCurrent = current,
-                                            isPlaying = current && player.isPlaying,
-                                        )
-                                        if (!current) {
-                                            GlassAction(
-                                                onClick = {
-                                                    removeQueueItem(t)
-                                                    showPlayerToast("已移出《${t.displayTitle()}》")
-                                                },
-                                                modifier = Modifier
-                                                    .heightIn(min = 38.dp)
-                                                    .focusRequester(removeFocus)
-                                                    .focusProperties { left = rowFocus },
-                                                surfaceStyle = SurfaceStyle.QUIET,
-                                                shapeOverride = pillShape,
-                                            ) {
-                                                Text(
-                                                    text = "移出",
-                                                    color = glass.secondary,
-                                                    fontSize = TvType.Body,
-                                                    modifier = Modifier.padding(horizontal = TvSpace.SM, vertical = 6.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        QueuePane(
+                            player = player,
+                            listButton = listButton,
+                            select = { select(it); back() },
+                            shuffle = shuffleQueue,
+                            remove = removeQueueItem,
+                            clearPending = clearPendingQueue,
+                        )
+                    } else if (caption != null) {
+                        CompositionLocalProvider(LocalAlbumAccent provides palette.first()) {
+                            ListeningStage(caption)
                         }
                     } else {
                         LyricPane(
                             lines = player.lyrics,
                             fallbackPosition = player.positionMs,
                             positionFlow = positionFlow,
-                            focusRequester = lyricFocusRequester,
+                            modifier = Modifier.anchor(lyricFocusRequester),
                             leftTarget = play,
                             onSeekToLine = { targetMs ->
                                 seekTo(track.id, targetMs)
@@ -774,19 +676,6 @@ internal fun NowPlayingScreen(
             }
 
             if (hidden) {
-                val upNext = player.queue.getOrNull(player.queueIndex + 1)
-                if (upNext != null) {
-                    Text(
-                        text = "即将播放：${upNext.displayTitle()} · ${upNext.artists.joinToString(" · ")}",
-                        color = glass.tertiary,
-                        fontSize = TvType.Body,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = TvSpace.XXL, vertical = TvSpace.LG),
-                    )
-                }
                 Box(Modifier.fillMaxSize().focusRequester(sleep).testTag("player-asleep").focusable())
             }
 
@@ -822,6 +711,7 @@ private fun SeekProgressBar(
     var previewPosMs by remember(trackId) { mutableStateOf<Long?>(null) }
     var streak by remember(trackId) { mutableIntStateOf(0) }
     var lastStepAtMs by remember(trackId) { mutableLongStateOf(0L) }
+    var lastDirection by remember(trackId) { mutableIntStateOf(0) }
     var commitSeq by remember(trackId) { mutableIntStateOf(0) }
 
     LaunchedEffect(commitSeq, trackId) {
@@ -833,13 +723,6 @@ private fun SeekProgressBar(
     }
 
     val shownPositionMs = previewPosMs ?: activePositionMs
-    val trackHeight by animateDpAsState(
-        targetValue = if (seekFocused) 6.dp else 3.dp,
-        animationSpec = tween(TvMotion.FocusMs),
-        label = "seek-height",
-    )
-    val progress = (shownPositionMs.toFloat() / durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -852,7 +735,7 @@ private fun SeekProgressBar(
                 .heightIn(min = 38.dp)
                 .onFocusChanged {
                     seekFocused = it.isFocused
-                    if (!it.isFocused) previewPosMs = null
+                    if (!it.isFocused) lastDirection = 0
                 }
                 .testTag("player-seek")
                 .onPreviewKeyEvent {
@@ -861,17 +744,11 @@ private fun SeekProgressBar(
                         Key.DirectionLeft, Key.DirectionRight -> {
                             onInteraction()
                             val now = android.os.SystemClock.uptimeMillis()
-                            streak = if (now - lastStepAtMs > 900L) 0 else streak + 1
+                            val dir = if (it.key == Key.DirectionLeft) -1 else 1
+                            streak = if (now - lastStepAtMs > 900L || dir != lastDirection) 0 else streak + 1
                             lastStepAtMs = now
-                            val stepMs = when {
-                                streak >= 7 -> 30_000L
-                                streak >= 3 -> 20_000L
-                                else -> 10_000L
-                            }
-                            val dir = if (it.key == Key.DirectionLeft) -1L else 1L
-                            val base = previewPosMs ?: activePositionMs
-                            val upper = durationMs.coerceAtLeast(0L)
-                            previewPosMs = (base + dir * stepMs).coerceIn(0L, upper)
+                            lastDirection = dir
+                            previewPosMs = seekPreview(previewPosMs ?: activePositionMs, durationMs, dir, streak)
                             commitSeq++
                             true
                         }
@@ -891,42 +768,7 @@ private fun SeekProgressBar(
                     fontSize = TvType.NumericMeta,
                     style = TvType.TabularStyle,
                 )
-                Box(
-                    Modifier.weight(1f).height(14.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(trackHeight)
-                            .background(glass.hairline, pillShape)
-                    )
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (progress > 0f) {
-                            Box(
-                                Modifier
-                                    .weight(progress)
-                                    .height(trackHeight)
-                                    .background(
-                                        if (seekFocused) glass.ink else glass.accent,
-                                        pillShape,
-                                    )
-                            )
-                        }
-                        if (seekFocused) {
-                            Box(
-                                Modifier
-                                    .size(12.dp)
-                                    .background(glass.pureControlBg, CircleShape)
-                            )
-                        }
-                        val rest = (1f - progress).coerceAtLeast(0.0001f)
-                        Spacer(Modifier.weight(rest))
-                    }
-                }
+                PlaybackTimeline(shownPositionMs, durationMs, seekFocused, Modifier.weight(1f))
                 Text(
                     text = clockTime(durationMs),
                     color = if (seekFocused) glass.ink else glass.secondary,
@@ -938,6 +780,7 @@ private fun SeekProgressBar(
         val showHint = seekFocused || buffering
         Text(
             text = when {
+                seekFocused && durationMs <= 0L -> "等待获取歌曲时长"
                 seekFocused -> "◀ 快退 · 确认${if (isPlaying) "暂停" else "播放"} · 快进 ▶"
                 buffering -> "正在缓冲音频…"
                 else -> " "
@@ -964,15 +807,14 @@ private fun LyricPane(
     lines: List<TimedLyricLine>,
     fallbackPosition: Long,
     positionFlow: StateFlow<Long>? = null,
-    focusRequester: FocusRequester = remember { FocusRequester() },
-    leftTarget: FocusRequester = remember { FocusRequester() },
+    modifier: Modifier = Modifier,
+    leftTarget: FocusRequester,
     onSeekToLine: (Long) -> Unit = {},
     onInteraction: () -> Unit = {},
 ) {
-    val position = if (positionFlow != null) {
-        positionFlow.collectAsStateWithLifecycle().value
-    } else {
-        fallbackPosition
+    val position = positionFlow?.collectAsStateWithLifecycle()
+    val active by remember(lines, position, fallbackPosition) {
+        derivedStateOf { activeLyricIndex(lines, position?.value ?: fallbackPosition).coerceAtLeast(0) }
     }
     var browsingFocused by remember { mutableStateOf(false) }
     var browsingIndex by remember(lines) { mutableStateOf<Int?>(null) }
@@ -986,16 +828,15 @@ private fun LyricPane(
     }
 
     BoxWithConstraints(
-        Modifier
+        modifier
             .fillMaxSize()
             .testTag("player-lyrics")
-            .focusRequester(focusRequester)
             .onFocusChanged {
                 browsingFocused = it.isFocused
                 if (!it.isFocused) {
                     browsingIndex = null
                 } else if (lines.isNotEmpty() && browsingIndex == null) {
-                    browsingIndex = activeLyricIndex(lines, position).coerceAtLeast(0)
+                    browsingIndex = active
                 }
             }
             .focusable(enabled = lines.isNotEmpty())
@@ -1007,14 +848,14 @@ private fun LyricPane(
                     Key.DirectionUp -> {
                         onInteraction()
                         browseIdleTick++
-                        val base = browsingIndex ?: activeLyricIndex(lines, position).coerceAtLeast(0)
+                        val base = browsingIndex ?: active
                         browsingIndex = (base - 1).coerceAtLeast(0)
                         true
                     }
                     Key.DirectionDown -> {
                         onInteraction()
                         browseIdleTick++
-                        val base = browsingIndex ?: activeLyricIndex(lines, position).coerceAtLeast(0)
+                        val base = browsingIndex ?: active
                         browsingIndex = (base + 1).coerceAtMost(lines.lastIndex)
                         true
                     }
@@ -1026,7 +867,7 @@ private fun LyricPane(
                     }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                         onInteraction()
-                        val idx = browsingIndex ?: activeLyricIndex(lines, position).coerceAtLeast(0)
+                        val idx = browsingIndex ?: active
                         lines.getOrNull(idx)?.let { selected ->
                             onSeekToLine(selected.startMs)
                             browsingIndex = null
@@ -1039,30 +880,10 @@ private fun LyricPane(
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        if (lines.isEmpty()) {
-            Column(
-                Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_music_note),
-                    contentDescription = null,
-                    modifier = Modifier.size(32.dp),
-                    tint = glass.tertiary,
-                )
-                Text(
-                    text = "暂无同步歌词",
-                    color = glass.secondary,
-                    fontSize = TvType.SectionTitle,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        } else {
-            val active = activeLyricIndex(lines, position).coerceAtLeast(0)
+        if (lines.isNotEmpty()) {
             val focusIdx = if (browsingFocused) browsingIndex ?: active else active
             val state = rememberLazyListState()
-            val lineHeight = (72f * LocalFontScale.current.factor).dp
+            val lineHeight = (76f * LocalFontScale.current.factor).dp
             var lastLinesRef by remember { mutableStateOf<List<TimedLyricLine>?>(null) }
             LaunchedEffect(focusIdx, lines) {
                 if (lastLinesRef !== lines) {
@@ -1112,15 +933,18 @@ private fun LyricPane(
                     )
                     // 固定排版字号与行高，仅用 GPU graphicsLayer 驱动缩放与透明，杜绝换行重排掉帧
                     Box(Modifier.height(lineHeight).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        if (distance == 0) {
+                            Spacer(Modifier.width(4.dp).height(26.dp).background(glass.accent, pillShape))
+                        }
                         Text(
                             text = line.text,
                             color = if (isBrowsedLine) glass.accent else glass.ink,
-                            fontSize = 24.sp,
-                            lineHeight = 32.sp,
+                            fontSize = 26.sp,
+                            lineHeight = 34.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.graphicsLayer {
+                            modifier = Modifier.padding(start = TvSpace.LG, end = TvSpace.SM).graphicsLayer {
                                 scaleX = scale
                                 scaleY = scale
                                 this.alpha = alpha

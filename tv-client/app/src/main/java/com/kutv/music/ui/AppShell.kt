@@ -48,7 +48,21 @@ internal fun AppShell(
 ) {
     val showMini = nowPlaying != null && destination != TopDestination.NOW_PLAYING && !loginVisible
     focus.activeTab = tab
+    focus.page = destination
     focus.hasMini = showMini
+    // Compose can move focus to the first tab before disposing a replaced lazy item.
+    // Only recover a lost anchor in the same page, never an intentional Back or tab change.
+    var contentFocused by remember(focus) { mutableStateOf(false) }
+    var enteredAt by remember(focus) { mutableLongStateOf(-1L) }
+    LaunchedEffect(contentFocused, loginVisible) {
+        if (contentFocused || loginVisible || enteredAt < 0) return@LaunchedEffect
+        withFrameNanos { }
+        if (!contentFocused && !focus.pendingEntry && enteredAt == focus.entryRevision &&
+            focus.lastContent == null && focus.region != FocusRegion.MINI
+        ) {
+            focus.firstContent?.requestFocus()
+        }
+    }
     val palette = albumPalette(nowPlaying?.artworkUri)
     // 仅绑定低频的 currentTrackId / currentTrackHash 与 isPlaying，避免每秒进度刷新引起列表重组
     val playbackHighlight = remember(nowPlaying?.id, currentTrackHash, isPlaying) {
@@ -97,10 +111,14 @@ internal fun AppShell(
                         bottom = if (showMini) 80.dp else 0.dp,
                     )
                     .focusRequester(focus.content)
+                    .onFocusChanged {
+                        if (it.hasFocus) enteredAt = focus.entryRevision
+                        contentFocused = it.hasFocus
+                    }
                     .focusProperties {
                         onExit = {
                             when (requestedFocusDirection) {
-                                FocusDirection.Up -> focus.top()
+                                FocusDirection.Up -> focus.upTarget.requestFocus()
                                 FocusDirection.Down -> if (showMini) focus.mini.requestFocus()
                                 else -> Unit
                             }

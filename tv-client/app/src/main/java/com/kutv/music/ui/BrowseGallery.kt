@@ -17,14 +17,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.kutv.music.R
 import com.kutv.music.core.model.*
@@ -33,8 +31,6 @@ import com.kutv.music.ui.components.HomeHeroSkeleton
 import com.kutv.music.ui.components.MediaPosterCard
 import com.kutv.music.ui.components.MusicArtworkCard
 import com.kutv.music.ui.components.PosterShelfSkeleton
-import com.kutv.music.ui.components.TvQuickActionDialog
-import com.kutv.music.ui.components.TvQuickMenuItem
 import com.kutv.music.ui.components.TvStatePanel
 import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -203,7 +199,8 @@ private fun galleryScroll(firstRow: LazyListState? = null): LazyListState {
     val focus = LocalShellFocus.current
     DisposableEffect(focus, state) {
         val enter: () -> Unit = {
-            val atStart = state.firstVisibleItemIndex == 0 && (firstRow?.firstVisibleItemIndex ?: 0) == 0
+            val atStart = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0 &&
+                (firstRow?.firstVisibleItemIndex ?: 0) == 0
             if (atStart && focus?.firstContent?.requestFocus() == true) {
                 focus.pendingEntry = false
             } else {
@@ -248,8 +245,10 @@ private fun HomeGallery(
     val albums = feeds.gallery?.newAlbums.orEmpty()
     val stations = feeds.stations
     val fontFactor = LocalFontScale.current.factor
-    val heroHeight = if (fontFactor > 1.05f) (144f * fontFactor).dp else 144.dp
+    val heroHeight = (154f + (fontFactor - 1f) * 110f).dp
     val quickHeight = (heroHeight - TvSpace.SM) / 2
+    val hasAnyContent = daily.isNotEmpty() || lists.isNotEmpty() || albums.isNotEmpty() ||
+        stations.isNotEmpty() || newSongs.isNotEmpty()
 
     LazyColumn(
         Modifier.fillMaxSize().fadingListEdges().testTag("home-feed"),
@@ -257,88 +256,22 @@ private fun HomeGallery(
         contentPadding = browsePadding(),
         verticalArrangement = Arrangement.spacedBy(TvSpace.LG),
     ) {
-        item("hero") {
+        if (daily.isNotEmpty() || !feeds.homeReady) item("hero") {
             if (daily.isEmpty()) {
-                if (!feeds.homeReady) {
-                    HomeHeroSkeleton(Modifier.padding(horizontal = TvSpace.SM).height(heroHeight))
-                }
+                HomeHeroSkeleton(Modifier.padding(horizontal = TvSpace.SM).height(heroHeight))
                 return@item
             }
             val first = daily.first()
-            val accentTint = LocalAlbumAccent.current
-            val haloAlpha = if (glass.dark) 0.18f else 0.10f
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM),
-                horizontalArrangement = Arrangement.spacedBy(TvSpace.LG),
+                horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
             ) {
-                GlassAction(
-                    onClick = openDaily,
-                    modifier = Modifier
-                        .weight(1.62f)
-                        .height(heroHeight)
-                        .contentEdges(first = true)
-                        .then(anchor("daily-hero")),
-                    size = FocusSize.CARD,
-                    surfaceStyle = SurfaceStyle.RAISED,
-                    shapeOverride = heroShape,
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(accentTint.copy(alpha = haloAlpha), Color.Transparent),
-                                )
-                            )
-                    ) {
-                        Row(
-                            Modifier.fillMaxSize().padding(horizontal = TvSpace.MD, vertical = TvSpace.SM),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AsyncArtwork(
-                                first.artworkUri,
-                                Modifier.size(116.dp).clip(RoundedCornerShape(TvRadius.MD)),
-                            )
-                            Column(
-                                Modifier.padding(start = TvSpace.LG, end = TvSpace.XS),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = "每日精选",
-                                    color = glass.ink,
-                                    fontSize = 26.sp,
-                                    lineHeight = 32.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Caption("收录《${first.displayTitle()}》等 ${daily.size} 首今日推荐", lines = 2)
-                                Row(
-                                    modifier = Modifier
-                                        .background(
-                                            if (glass.dark) Color.Black.copy(alpha = 0.28f)
-                                            else glass.ink.copy(alpha = 0.08f),
-                                            pillShape,
-                                        )
-                                        .padding(horizontal = TvSpace.SM, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_play),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(12.dp),
-                                        tint = glass.accent,
-                                    )
-                                    Text(
-                                        text = "立即聆听",
-                                        color = glass.ink,
-                                        fontSize = TvType.Body,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                DailyFeature(
+                    first, daily.size,
+                    Modifier.weight(1.62f).height(heroHeight)
+                        .contentEdges(first = true).then(anchor("daily-hero")),
+                    openDaily,
+                )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
                     val recent = current ?: historyTracks.firstOrNull()
                     val quick = recent ?: newSongs.firstOrNull() ?: first
@@ -358,7 +291,7 @@ private fun HomeGallery(
                         when {
                             current != null -> onResumeCurrent()
                             recent != null -> play(recent, historyTracks.ifEmpty { listOf(recent) })
-                            else -> play(quick, newSongs)
+                            else -> play(quick, newSongs.ifEmpty { daily })
                         }
                     }
                     val list = feeds.heroPlaylist
@@ -395,7 +328,7 @@ private fun HomeGallery(
                         track = song,
                         onClick = { play(song, newSongs) },
                         modifier = Modifier
-                            .width(136.dp)
+                            .width(posterWidth())
                             .testTag("release-" + song.id)
                             .contentEdges(
                                 first = daily.isEmpty() && lists.isEmpty(),
@@ -407,8 +340,7 @@ private fun HomeGallery(
         } else if (albums.isNotEmpty()) item("albums") {
             CardShelf("新声首发", albums, "home-album", daily.isEmpty() && lists.isEmpty(), anchor, open)
         }
-        val hasAnyContent = daily.isNotEmpty() || lists.isNotEmpty() || albums.isNotEmpty() || stations.isNotEmpty() || newSongs.isNotEmpty()
-        if (stations.isNotEmpty() || hasAnyContent) item("stations") {
+        if (hasAnyContent) item("stations") {
             RadioShelf(
                 stations = stations,
                 tune = tune,
@@ -435,7 +367,7 @@ private fun QuickCard(label: String, title: String, image: String, modifier: Mod
             Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AsyncArtwork(image, Modifier.size(50.dp).clip(RoundedCornerShape(TvRadius.SM)))
+            AsyncArtwork(image, Modifier.size(54.dp).clip(RoundedCornerShape(TvRadius.SM)))
             Column(
                 Modifier.padding(start = TvSpace.SM, end = TvSpace.XS),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -584,8 +516,8 @@ private fun DiscoveryGallery(
                                             horizontalArrangement = Arrangement.spacedBy(TvSpace.XS),
                                         ) {
                                             Text(
-                                                text = "${index + 1}",
-                                                color = glass.tertiary,
+                                                text = (index + 1).toString().padStart(2, '0'),
+                                                color = if (index == 0) glass.accent else glass.secondary,
                                                 fontSize = TvType.NumericMeta,
                                                 style = TvType.TabularStyle,
                                             )
@@ -715,7 +647,7 @@ private fun RadioShelf(
                     title = "私人漫游",
                     image = firstHeroArt,
                     modifier = Modifier
-                        .width(136.dp)
+                        .width(posterWidth())
                         .testTag("station-private-fm")
                         .contentEdges(first = first, entry = first),
                     badge = "FM",
@@ -729,7 +661,7 @@ private fun RadioShelf(
                 title = s.title,
                 image = s.artwork,
                 modifier = Modifier
-                    .width(136.dp)
+                    .width(posterWidth())
                     .testTag("station-" + s.id)
                     .contentEdges(first = isFirst, entry = isFirst),
             ) { tune(s) }
@@ -755,7 +687,7 @@ private fun CardShelf(
                 title = c.title,
                 image = c.artworkUrl,
                 modifier = Modifier
-                    .width(136.dp)
+                    .width(posterWidth())
                     .then(anchor(tag))
                     .contentEdges(first = first, entry = first && i == 0),
                 circularArtwork = circularArtwork,
@@ -775,18 +707,6 @@ private fun CoverTile(
     badge: String? = null,
     click: () -> Unit,
 ) {
-    var quickMenu by remember { mutableStateOf(false) }
-    if (quickMenu) {
-        TvQuickActionDialog(
-            title = title,
-            subtitle = "遥控器快捷操作",
-            items = listOf(
-                TvQuickMenuItem("立即打开", emphasized = true) { click() },
-                TvQuickMenuItem("取消") {},
-            ),
-            onDismiss = { quickMenu = false },
-        )
-    }
     MediaPosterCard(
         title = title,
         imageUrl = image,
@@ -794,9 +714,11 @@ private fun CoverTile(
         modifier = modifier,
         circularArtwork = circularArtwork,
         badge = badge,
-        onLongClick = { quickMenu = true },
     )
 }
+
+@Composable
+private fun posterWidth() = if (LocalFontScale.current == FontScale.EXTRA_LARGE) 152.dp else 144.dp
 
 @Composable
 private fun ShelfRow(state: LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) {
@@ -859,9 +781,6 @@ private fun FeedStatus(ready: Boolean, retry: () -> Unit) {
             modifier = Modifier.fillMaxWidth().heightIn(min = 320.dp),
         )
     } else {
-        Column(verticalArrangement = Arrangement.spacedBy(TvSpace.LG)) {
-            HomeHeroSkeleton(Modifier.padding(horizontal = TvSpace.SM).height(144.dp))
-            PosterShelfSkeleton("灵感乐辑")
-        }
+        PosterShelfSkeleton("灵感乐辑")
     }
 }

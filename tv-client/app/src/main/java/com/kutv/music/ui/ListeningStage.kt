@@ -1,0 +1,53 @@
+package com.kutv.music.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Text
+import com.kutv.music.ui.theme.*
+
+/** A quiet, static illustration for recordings without timed lyrics. */
+@Composable
+internal fun ListeningStage(caption: String) {
+    val colors = glass
+    val hue = lerp(LocalAlbumAccent.current, colors.ink, 0.46f)
+    Column(
+        Modifier.fillMaxWidth().testTag("player-lyrics").padding(horizontal = TvSpace.LG),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.fillMaxWidth().height(128.dp).drawWithCache {
+            val w = size.width
+            val h = size.height
+            val stroke = Stroke(1.2.dp.toPx())
+            val gradient = Brush.horizontalGradient(listOf(
+                hue.copy(alpha = 0f), hue, colors.accent, colors.accent.copy(alpha = 0f),
+            ))
+            val waves = List(12) { i ->
+                val phase = i / 11f
+                val y = h * (0.18f + phase * 0.64f)
+                Path().apply {
+                    moveTo(0f, h / 2)
+                    cubicTo(w * 0.18f, h / 2, w * 0.22f, -h * 0.35f + y, w * 0.40f, h / 2)
+                    cubicTo(w * 0.60f, h * 1.35f - y, w * 0.61f, y - h * 0.32f, w * 0.78f, h / 2)
+                    cubicTo(w * 0.88f, h - y, w * 0.92f, h / 2, w, h / 2)
+                }
+            }
+            onDrawBehind {
+                waves.forEach { drawPath(it, gradient, alpha = 0.64f, style = stroke) }
+            }
+        })
+        Text(
+            caption, fontSize = TvType.SectionTitle, lineHeight = TvType.SectionTitleLine,
+            fontWeight = FontWeight.Medium, color = colors.secondary, maxLines = 1,
+        )
+    }
+}

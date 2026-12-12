@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +17,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -223,7 +225,6 @@ private data class LibraryTileSpec(
     val title: String,
     val subtitle: String,
     val iconRes: Int,
-    val accentTile: Boolean = false,
 )
 
 private val primaryLibraryTiles = listOf(
@@ -232,7 +233,6 @@ private val primaryLibraryTiles = listOf(
         title = "红心收藏",
         subtitle = "我喜欢的全部歌曲",
         iconRes = R.drawable.ic_heart_filled,
-        accentTile = true,
     ),
     LibraryTileSpec(
         section = LibrarySection.HISTORY,
@@ -252,7 +252,7 @@ private val secondaryLibraryTiles = listOf(
     LibraryTileSpec(
         section = LibrarySection.FAVORITE_PLAYLISTS,
         title = "收藏歌单",
-        subtitle = "来自发现页的心仪歌单",
+        subtitle = "收藏的精选歌单",
         iconRes = R.drawable.ic_folder_heart,
     ),
     LibraryTileSpec(
@@ -282,6 +282,7 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
     var returningToGrid by rememberSaveable { mutableStateOf(false) }
     val gridHolder = rememberSaveableStateHolder()
     val cachedGrids = remember(account?.userId) { mutableStateMapOf<LibrarySection, CachedGridSection>() }
+    var returningToSection by remember { mutableStateOf<LibrarySection?>(null) }
     val active = section
     val title = sections.find { it.first == active }?.second.orEmpty()
     val liked by model.favoriteKeys.collectAsState()
@@ -292,11 +293,12 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
             returningToGrid = true
             collection = null
         } else {
-            focus?.pendingEntry = true
+            returningToSection = active
             section = null
         }
     }
 
+    val sectionList = rememberLazyListState()
     if (active == null) {
         val openSection: (LibrarySection) -> Unit = { dest ->
             if (account == null) login()
@@ -306,7 +308,17 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
             }
         }
 
+        val returnAnchor = remember { FocusRequester() }
+        LaunchedEffect(returningToSection) {
+            if (returningToSection == null) return@LaunchedEffect
+            withFrameNanos { }
+            returnAnchor.requestFocus()
+            returningToSection = null
+        }
+        fun Modifier.restore(spec: LibraryTileSpec) =
+            if (returningToSection == spec.section) focusRequester(returnAnchor) else this
         LazyColumn(
+            state = sectionList,
             modifier = Modifier.fillMaxSize().fadingListEdges(),
             contentPadding = browsePadding(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -407,7 +419,7 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
                     primaryLibraryTiles.forEach { spec ->
                         LibraryEntryCard(
                             spec = spec,
-                            modifier = Modifier.weight(1f).heightIn(min = 104.dp),
+                            modifier = Modifier.weight(1f).restore(spec).heightIn(min = 104.dp),
                             onClick = { openSection(spec.section) },
                         )
                     }
@@ -423,7 +435,7 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
                     secondaryLibraryTiles.forEach { spec ->
                         LibraryEntryCard(
                             spec = spec,
-                            modifier = Modifier.weight(1f).heightIn(min = 96.dp).contentEdges(last = true),
+                            modifier = Modifier.weight(1f).restore(spec).heightIn(min = 96.dp).contentEdges(last = true),
                             onClick = { openSection(spec.section) },
                         )
                     }
@@ -519,8 +531,12 @@ private fun LibraryEntryCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val iconContainerBg: Color = if (spec.accentTile) glass.accentSoft else glass.surfaceRaised
-    val iconTint: Color = if (spec.accentTile) glass.accent else glass.ink
+    val tint = when (spec.section) {
+        LibrarySection.FAVORITE_SONGS -> glass.accent
+        LibrarySection.HISTORY -> if (glass.dark) Color(0xFF86D5D0) else Color(0xFF116664)
+        else -> glass.ink
+    }
+    val primary = spec in primaryLibraryTiles
     GlassAction(
         onClick = onClick,
         modifier = modifier,
@@ -528,27 +544,33 @@ private fun LibraryEntryCard(
         surfaceStyle = SurfaceStyle.QUIET,
         shapeOverride = RoundedCornerShape(TvRadius.LG),
     ) {
+        if (primary) {
+            Spacer(Modifier.matchParentSize().background(Brush.horizontalGradient(
+                listOf(tint.copy(alpha = if (glass.dark) 0.20f else 0.13f), tint.copy(alpha = 0f)),
+            )))
+        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
         ) {
             Box(
-                Modifier.size(46.dp).background(iconContainerBg, CircleShape),
+                Modifier.size(if (primary) 52.dp else 44.dp)
+                    .background(tint.copy(alpha = if (primary) 0.15f else 0.08f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(spec.iconRes),
                     contentDescription = null,
                     modifier = Modifier.size(22.dp),
-                    tint = iconTint,
+                    tint = tint,
                 )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = spec.title,
                     color = glass.ink,
-                    fontSize = 18.sp,
+                    fontSize = if (primary) TvType.SectionTitle else 18.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

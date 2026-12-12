@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +29,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -141,14 +143,17 @@ fun MediaPosterCard(
         onClick = onClick,
         modifier = modifier.onFocusChanged { cardFocused = it.hasFocus },
         size = FocusSize.CARD,
-        surfaceStyle = SurfaceStyle.QUIET,
+        surfaceStyle = SurfaceStyle.NONE,
         onLongClick = onLongClick,
     ) {
-        Column(Modifier.fillMaxWidth().padding(TvSpace.XS)) {
+        Column(Modifier.fillMaxWidth().padding(bottom = TvSpace.XS),
+            horizontalAlignment = if (circularArtwork) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
             Box(
                 Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
+                    .border(1.dp, glass.hairline, artworkShape)
                     .clip(artworkShape)
                     .background(glass.surfaceRaised)
             ) {
@@ -160,7 +165,8 @@ fun MediaPosterCard(
                 text = title,
                 color = glass.ink,
                 fontSize = TvType.Title,
-                lineHeight = 20.sp,
+                lineHeight = TvType.TitleLine,
+                textAlign = if (circularArtwork) TextAlign.Center else TextAlign.Start,
                 fontWeight = FontWeight.SemiBold,
                 minLines = if (hasSubtitle) 1 else 2,
                 maxLines = if (hasSubtitle) 1 else 2,
@@ -168,7 +174,7 @@ fun MediaPosterCard(
                 modifier = Modifier
                     .padding(horizontal = TvSpace.XXS)
                     .then(
-                        if (hasSubtitle) Modifier.basicMarquee(iterations = if (cardFocused) Int.MAX_VALUE else 0)
+                        if (hasSubtitle && cardFocused) Modifier.basicMarquee(iterations = 2)
                         else Modifier
                     ),
             )
@@ -256,7 +262,8 @@ fun TrackRow(
                 .testTag("track-${track.id}"),
             selected = active || current,
             size = FocusSize.ROW,
-            surfaceStyle = if (current) SurfaceStyle.RAISED else SurfaceStyle.QUIET,
+            surfaceStyle = if (active) SurfaceStyle.RAISED else SurfaceStyle.NONE,
+            extraOverlayColor = if (current) glass.accentSoft else Color.Unspecified,
             onLongClick = if (actions != null) ({ menuVisible = true }) else null,
         ) {
             Row(
@@ -289,7 +296,8 @@ fun TrackRow(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = track.displayTitle(),
-                        color = if (current) glass.accent else glass.ink,
+                        color = glass.ink,
+                        modifier = if (active) Modifier.basicMarquee(iterations = 2) else Modifier,
                         fontSize = TvType.Title,
                         lineHeight = TvType.TitleLine,
                         fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,

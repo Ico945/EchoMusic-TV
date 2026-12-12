@@ -2,14 +2,12 @@ package com.kutv.music.ui
 
 import android.view.TextureView
 import android.view.KeyEvent as RemoteKey
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -394,12 +392,6 @@ internal fun NativeMvScreen(
                 ) {
                     if (firstFrame && !failed) {
                         var seekFocused by remember { mutableStateOf(false) }
-                        val barHeight by animateDpAsState(
-                            targetValue = if (seekFocused) 6.dp else 3.dp,
-                            animationSpec = tween(TvMotion.FocusMs),
-                            label = "mv-seek-height",
-                        )
-                        val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
                         GlassAction(
                             onClick = { controller.toggle(); touch++ },
                             modifier = Modifier
@@ -438,23 +430,7 @@ internal fun NativeMvScreen(
                                     fontSize = TvType.NumericMeta,
                                     style = TvType.TabularStyle,
                                 )
-                                Box(Modifier.weight(1f).height(14.dp), contentAlignment = Alignment.CenterStart) {
-                                    Box(Modifier.fillMaxWidth().height(barHeight).background(glass.hairline, pillShape))
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        if (progress > 0f) {
-                                            Box(
-                                                Modifier
-                                                    .weight(progress)
-                                                    .height(barHeight)
-                                                    .background(if (seekFocused) glass.ink else glass.accent, pillShape)
-                                            )
-                                        }
-                                        if (seekFocused) {
-                                            Box(Modifier.size(12.dp).background(glass.pureControlBg, CircleShape))
-                                        }
-                                        Spacer(Modifier.weight((1f - progress).coerceAtLeast(0.0001f)))
-                                    }
-                                }
+                                PlaybackTimeline(positionMs, durationMs, seekFocused, Modifier.weight(1f))
                                 Text(
                                     text = clockTime(durationMs),
                                     color = if (seekFocused) glass.ink else glass.secondary,

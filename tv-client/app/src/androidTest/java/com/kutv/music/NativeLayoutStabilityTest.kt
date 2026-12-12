@@ -246,7 +246,7 @@ class NativeLayoutStabilityTest {
                             isPlaying = true,
                             positionMs = 1_000L,
                             durationMs = 220_000L,
-                            queue = listOf(track),
+                            queue = listOf(track, track.copy(id = "next", title = "下一曲测试")),
                             queueIndex = 0,
                             lyrics = sampleLyrics(),
                         ),
@@ -268,6 +268,8 @@ class NativeLayoutStabilityTest {
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-play").fetchSemanticsNodes().isNotEmpty() }
         ui.mainClock.advanceTimeBy(10_300)
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-asleep").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("即将播放", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("下一曲测试", substring = true).assertDoesNotExist()
 
         // 沉浸态按方向键只唤醒，不误触发播放/暂停
         remote.pressDPadUp()
@@ -330,6 +332,35 @@ class NativeLayoutStabilityTest {
             Result.failure<ShareTarget>(UnsupportedOperationException())
         override suspend fun shareProjection(target: ShareTarget) =
             Result.failure<ShareProjection>(UnsupportedOperationException())
+    }
+
+    @Test
+    fun leftShortcutReturnsToTheSameLetterAndUpFindsSearch() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val content = stubContentRepository(hotKeywords = listOf("晴天"))
+        ui.setContent {
+            LiquidGlassTheme {
+                AppShell(remember { ShellFocus() }, TopDestination.HOME, TopDestination.SEARCH,
+                    {}, null, false, 0L, 0L, false, "登录", {}, {}, {}, {}, {}) {
+                    RepositorySearchScreen(
+                        repository = ExperienceMusicRepository("android.resource://com.kutv.music.debug"),
+                        content = content, onPlay = { _, _, _ -> },
+                    )
+                }
+            }
+        }
+        ui.onNodeWithTag("key-H").performSemanticsAction(SemanticsActions.RequestFocus)
+        remote.pressDPadLeft()
+        ui.onNodeWithText("歌曲").assertIsFocused()
+        remote.pressDPadLeft()
+        ui.onNodeWithTag("key-H").assertIsFocused()
+        remote.pressDPadLeft()
+        remote.pressDPadDown()
+        ui.onNodeWithText("晴天").assertIsFocused()
+        remote.pressDPadCenter()
+        ui.onNodeWithText("歌曲").assertIsFocused()
+        remote.pressDPadUp()
+        ui.onNodeWithTag("top-nav-search").assertIsFocused()
     }
 
     @Test

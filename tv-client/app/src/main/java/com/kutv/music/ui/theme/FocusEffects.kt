@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -103,7 +104,7 @@ fun Modifier.glassFocus(
     size: FocusSize,
     shape: Shape,
     isolatedRing: Boolean = false,
-    scaleOverride: Float? = null,
+    pressed: Boolean = false,
 ): Modifier {
     val colors = glass
     val fraction = animateFloatAsState(
@@ -111,20 +112,16 @@ fun Modifier.glassFocus(
         animationSpec = tween(TvMotion.FocusMs, easing = easeOut),
         label = "remote-focus",
     )
-    val glow = remember(colors) {
-        Brush.linearGradient(
-            if (colors.dark) {
-                listOf(colors.ring, colors.ring.copy(alpha = 0.34f))
-            } else {
-                listOf(colors.ring.copy(alpha = 0.62f), colors.ring.copy(alpha = 0.22f))
-            }
-        )
-    }
-    val targetScale = scaleOverride ?: if (isolatedRing) 1.08f else size.scale
+    val press = animateFloatAsState(
+        if (pressed) 1f else 0f, tween(90, easing = easeOut), label = "remote-press",
+    )
+    val targetScale = if (isolatedRing) 1.08f else size.scale
     return zIndex(if (focused) 1f else 0f)
         .graphicsLayer {
             val progress = fraction.value
-            scaleX = 1f + (targetScale - 1f) * progress
+            // Limit growth per side to the space available between cards, even on wide rows.
+            val lift = minOf(targetScale - 1f, 12.dp.toPx() / this.size.width.coerceAtLeast(1f))
+            scaleX = 1f + lift * (progress - 0.8f * press.value)
             scaleY = scaleX
             shadowElevation = if (colors.dark) 0f else 10.dp.toPx() * progress
             this.shape = shape
@@ -138,8 +135,8 @@ fun Modifier.glassFocus(
             val outerRingStroke = Stroke(11.dp.toPx())
             val innerGapStroke = Stroke(6.dp.toPx())
             val darkGlowStrokes = listOf(12.dp, 7.dp, 3.dp).map { Stroke(it.toPx()) }
-            val ringStroke = Stroke(3.dp.toPx())
-            val outerRingColor = if (colors.dark) Color.White else colors.accent.copy(alpha = 0.88f)
+            val ringStroke = Stroke(4.dp.toPx())
+            val outerRingColor = colors.ring
             val gapColor = colors.base.copy(alpha = 0.94f)
             onDrawWithContent {
                 val progress = fraction.value
@@ -154,7 +151,7 @@ fun Modifier.glassFocus(
                             for (stroke in darkGlowStrokes) {
                                 drawPath(
                                     silhouette,
-                                    Color.White.copy(alpha = 0.032f * progress),
+                                    colors.ring.copy(alpha = 0.032f * progress),
                                     style = stroke,
                                 )
                             }
@@ -164,7 +161,7 @@ fun Modifier.glassFocus(
                 drawContent()
                 if (progress > 0.001f && !isolatedRing) {
                     clipPath(silhouette) {
-                        drawPath(silhouette, glow, alpha = progress, style = ringStroke)
+                        drawPath(silhouette, colors.ring, alpha = progress, style = ringStroke)
                     }
                 }
             }
@@ -184,6 +181,7 @@ internal fun GlassAction(
     extraOverlayColor: Color = Color.Unspecified,
     bottomIndicatorColor: Color = Color.Unspecified,
     bottomIndicatorWidth: Dp = 14.dp,
+    isolatePrimary: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val shape = shapeOverride ?: if (size == FocusSize.PILL) pillShape else glassShape
@@ -220,8 +218,10 @@ internal fun GlassAction(
         Brush.linearGradient(listOf(if (selected) colors.solid else colors.top, colors.bottom))
     }
     val glassEdgeBrush = remember(colors) { Brush.linearGradient(listOf(colors.edge, colors.edgeEnd)) }
-    val isolatedRing = resolvedStyle == SurfaceStyle.PURE_LIGHT || (!colors.dark && resolvedStyle == SurfaceStyle.ACCENT)
-    val scaleOverride = if (resolvedStyle == SurfaceStyle.PURE_LIGHT) 1.08f else size.scale
+    val isolatedRing = isolatePrimary && (resolvedStyle == SurfaceStyle.PURE_LIGHT ||
+        (!colors.dark && resolvedStyle == SurfaceStyle.ACCENT))
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
     val showLightSelectedBorder = !colors.dark && selected && !focused &&
         resolvedStyle != SurfaceStyle.ACCENT && resolvedStyle != SurfaceStyle.PURE_LIGHT
     var longPressConsumed by remember { mutableStateOf(false) }
@@ -265,7 +265,7 @@ internal fun GlassAction(
                 if (!it.isFocused) longPressConsumed = false
                 if (it.isFocused) shell?.record(anchor, region)
             }
-            .glassFocus(focused, size, shape, isolatedRing = isolatedRing, scaleOverride = scaleOverride)
+            .glassFocus(focused, size, shape, isolatedRing = isolatedRing, pressed = pressed && focused)
             .drawWithCache {
                 val outline = shape.createOutline(this.size, layoutDirection, this)
                 val silhouette = Path().apply { addOutline(outline) }
@@ -316,7 +316,7 @@ internal fun GlassAction(
             }
             .clip(shape)
             .clickable(
-                remember { MutableInteractionSource() },
+                interactions,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,

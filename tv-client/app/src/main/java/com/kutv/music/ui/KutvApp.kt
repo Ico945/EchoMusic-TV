@@ -352,9 +352,15 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                 positionFlow = facade?.positionMs,
                 seekTo = { trackId, targetMs -> model.command { seekTo(trackId, targetMs) } },
                 switchQuality = { quality -> model.runCommandResult { setQuality(quality) } },
-                shuffleQueue = { model.command { editQueue("shuffle", null) } },
-                removeQueueItem = { item -> model.command { editQueue("remove", item.id) } },
-                clearPendingQueue = { model.command { editQueue("clearPending", null) } },
+                shuffleQueue = { model.command {
+                    editQueue("shuffle", null).also { if (it) model.notifyUser("已打乱待播歌曲") }
+                } },
+                removeQueueItem = { item -> model.command {
+                    editQueue("remove", item.id).also { if (it) model.notifyUser("已移出《${item.displayTitle()}》") }
+                } },
+                clearPendingQueue = { model.command {
+                    editQueue("clearPending", null).also { if (it) model.notifyUser("已清空待播歌曲") }
+                } },
                 close = {
                     playerVisible = false
                     restoreDock = true
@@ -406,11 +412,8 @@ private fun QualitySettings(
         "high", "super" -> "hires"
         else -> currentSettings.defaultQuality.lowercase()
     }
-    val appearance = LocalAppearance.current
-    val setAppearance = LocalSetAppearance.current
     val fontScale = LocalFontScale.current
     val setFontScale = LocalSetFontScale.current
-    val cardShape = RoundedCornerShape(TvRadius.LG)
     val qualityOptions = remember {
         listOf(
             "128" to "标准 128k",
@@ -419,7 +422,6 @@ private fun QualitySettings(
             "hires" to "Hi-Res",
         )
     }
-    val currentQualityLabel = qualityOptions.firstOrNull { it.first == quality }?.second ?: "高品 320k"
 
     LazyColumn(
         Modifier.fillMaxSize().fadingListEdges(),
@@ -436,151 +438,27 @@ private fun QualitySettings(
             )
         }
 
-        // 分组 1：外观主题
+        item { AppearancePicker(onNotify) }
         item {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(glass.surfaceRaised, cardShape)
-                    .padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
-                verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
-                    Text(
-                        text = "外观",
-                        color = glass.ink,
-                        fontSize = TvType.SectionTitle,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "选择适合客厅光线环境的深浅视觉风格（当前：${appearance.label}）",
-                        color = glass.secondary,
-                        fontSize = TvType.Body,
-                        lineHeight = TvType.BodyLine,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
-                    Appearance.entries.forEach { option ->
-                        val isSelected = option == appearance
-                        GlassButton(
-                            onClick = {
-                                setAppearance(option)
-                                onNotify("外观已切换为${option.label}")
-                            },
-                            modifier = Modifier
-                                .contentEdges(first = true, entry = option == Appearance.DARK)
-                                .testTag("theme-${option.name}"),
-                            selected = isSelected,
-                            emphasis = if (isSelected) ButtonEmphasis.PRIMARY else ButtonEmphasis.SECONDARY,
-                        ) {
-                            Text(
-                                text = option.label,
-                                fontSize = TvType.Title,
-                                lineHeight = TvType.TitleLine,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
-                        }
+            SettingRow("字体大小", "同时调整界面和歌词字号") {
+                FontScale.entries.forEach { option ->
+                    SettingChoice(option.label, option == fontScale, Modifier.testTag("font-${option.name}")) {
+                        setFontScale(option)
+                        onNotify("字体大小已设为${option.label}")
                     }
                 }
             }
         }
-
-        // 分组 2：界面字体大小
         item {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(glass.surfaceRaised, cardShape)
-                    .padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
-                verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
-                    Text(
-                        text = "字体大小",
-                        color = glass.ink,
-                        fontSize = TvType.SectionTitle,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "全局缩放界面文案与歌词字号，适配不同客厅观看距离（当前：${fontScale.label}）",
-                        color = glass.secondary,
-                        fontSize = TvType.Body,
-                        lineHeight = TvType.BodyLine,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
-                    FontScale.entries.forEach { option ->
-                        val isSelected = option == fontScale
-                        GlassButton(
-                            onClick = {
-                                setFontScale(option)
-                                onNotify("字体大小已设为${option.label}")
-                            },
-                            modifier = Modifier.testTag("font-${option.name}"),
-                            selected = isSelected,
-                            emphasis = if (isSelected) ButtonEmphasis.PRIMARY else ButtonEmphasis.SECONDARY,
-                        ) {
-                            Text(
-                                text = option.label,
-                                fontSize = TvType.Title,
-                                lineHeight = TvType.TitleLine,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 分组 3：默认播放音质
-        item {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(glass.surfaceRaised, cardShape)
-                    .padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
-                verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
-                    Text(
-                        text = "默认播放音质",
-                        color = glass.ink,
-                        fontSize = TvType.SectionTitle,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "高品与无损音质需酷狗账号权益及稳定网络环境（当前：$currentQualityLabel）",
-                        color = glass.secondary,
-                        fontSize = TvType.Body,
-                        lineHeight = TvType.BodyLine,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
-                    qualityOptions.forEach { (id, label) ->
-                        val isSelected = quality == id
-                        GlassButton(
-                            onClick = {
-                                settings.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, id)
-                                    .onSuccess {
-                                        onApplyQualityToCurrent(id)
-                                        onNotify("默认音质已设为 $label")
-                                    }
-                                    .onFailure { onNotify("音质设置保存失败，请重试") }
-                            },
-                            modifier = Modifier.testTag("quality-$id"),
-                            selected = isSelected,
-                            emphasis = if (isSelected) ButtonEmphasis.PRIMARY else ButtonEmphasis.SECONDARY,
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = TvType.Title,
-                                lineHeight = TvType.TitleLine,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
-                        }
+            SettingRow("默认播放音质", "可用音质取决于账号权益和音源") {
+                qualityOptions.forEach { (id, label) ->
+                    SettingChoice(label, quality == id, Modifier.testTag("quality-$id")) {
+                        settings.update(TvSettingsRepository.KEY_DEFAULT_QUALITY, id)
+                            .onSuccess {
+                                onApplyQualityToCurrent(id)
+                                onNotify("默认音质已设为 $label")
+                            }
+                            .onFailure { onNotify("音质设置保存失败，请重试") }
                     }
                 }
             }
@@ -600,12 +478,48 @@ private fun QualitySettings(
 
         item {
             Text(
-                text = "遥控器提示：方向键浏览，确认键播放，返回键快速回到顶部导航，菜单键或顶部「播放中」入口随时直达全屏歌词",
+                text = "在顶栏按上键直达播放条，按下键回到上次浏览的位置。按菜单键打开全屏播放。",
                 color = glass.tertiary,
                 fontSize = TvType.Body,
                 lineHeight = TvType.BodyLine,
             )
         }
+    }
+}
+
+@Composable
+internal fun SettingRow(
+    title: String,
+    description: String,
+    expandChoices: Boolean = false,
+    choices: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().background(glass.surfaceRaised, RoundedCornerShape(TvRadius.LG))
+            .padding(horizontal = TvSpace.LG, vertical = TvSpace.LG),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
+            Text(title, color = glass.ink, fontSize = TvType.SectionTitle, fontWeight = FontWeight.Bold)
+            Text(description, color = glass.secondary, fontSize = TvType.Body, lineHeight = TvType.BodyLine)
+        }
+        Row(
+            modifier = if (expandChoices) Modifier.weight(5.4f) else Modifier,
+            horizontalArrangement = Arrangement.spacedBy(if (expandChoices) TvSpace.XXS else TvSpace.SM),
+            content = choices,
+        )
+    }
+}
+
+@Composable
+private fun SettingChoice(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    GlassButton(
+        onClick = onClick, modifier = modifier, selected = selected,
+        emphasis = if (selected) ButtonEmphasis.PRIMARY else ButtonEmphasis.SECONDARY,
+    ) {
+        Text(label, fontSize = TvType.Title, lineHeight = TvType.TitleLine,
+            fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

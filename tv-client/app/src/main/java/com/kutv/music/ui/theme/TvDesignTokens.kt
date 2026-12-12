@@ -55,8 +55,8 @@ object TvDesignTokens {
     const val GLASS_EDGE_DP = 1f
     const val FOCUS_EDGE_DP = 1.5f
     const val LIST_BOTTOM_DP = 132
-    const val LIGHT_BASE = 0xFFE2DFD8L
-    const val LIGHT_INK = 0xFF181614L
+    const val LIGHT_BASE = 0xFFC4BAAAL
+    const val LIGHT_INK = 0xFF241F1AL
 
     // ---- 顶层导航（三个主栏目）----
     val TOP_NAV_ITEMS = listOf("推荐", "发现", "我的")

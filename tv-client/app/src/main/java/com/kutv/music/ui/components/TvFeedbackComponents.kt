@@ -27,7 +27,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
@@ -43,54 +42,31 @@ fun EqualizerBars(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    val ratios = if (active) {
-        val transition = rememberInfiniteTransition(label = "eq-bars")
-        val b1 by transition.animateFloat(
-            initialValue = 0.28f,
-            targetValue = 0.92f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(420, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "eq-1",
-        )
-        val b2 by transition.animateFloat(
-            initialValue = 0.88f,
-            targetValue = 0.30f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(360, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "eq-2",
-        )
-        val b3 by transition.animateFloat(
-            initialValue = 0.36f,
-            targetValue = 0.96f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(490, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "eq-3",
-        )
-        listOf(b1, b2, b3)
-    } else {
-        listOf(0.32f, 0.56f, 0.38f)
-    }
-
-    Row(
-        modifier = modifier.height(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        ratios.forEach { ratio ->
-            Box(
-                Modifier
-                    .width(2.5.dp)
-                    .fillMaxHeight(ratio)
-                    .background(color, pillShape)
+    // Read the animated values only during drawing. No row measurement on audio ticks.
+    val transition = if (active) rememberInfiniteTransition(label = "eq-bars") else null
+    @Composable
+    fun bar(from: Float, to: Float, ms: Int) = transition?.animateFloat(
+        initialValue = from,
+        targetValue = to,
+        animationSpec = infiniteRepeatable(tween(ms), RepeatMode.Reverse),
+        label = "eq-$ms",
+    )
+    val first = bar(0.28f, 0.92f, 420)
+    val second = bar(0.88f, 0.30f, 360)
+    val third = bar(0.36f, 0.96f, 490)
+    Spacer(modifier.size(12.dp, 14.dp).drawBehind {
+        val width = size.width / 5f
+        fun stroke(x: Float, height: Float) {
+            drawLine(
+                color, Offset(x, size.height - width / 2),
+                Offset(x, size.height * (1f - height)), width,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
             )
         }
-    }
+        stroke(width / 2f, first?.value ?: 0.32f)
+        stroke(size.width / 2f, second?.value ?: 0.56f)
+        stroke(size.width - width / 2f, third?.value ?: 0.38f)
+    })
 }
 
 private val LocalShimmerProgress = compositionLocalOf<State<Float>?> { null }
@@ -120,7 +96,7 @@ fun ShimmerBox(
     val colors = glass
     val progress = LocalShimmerProgress.current ?: rememberShimmerProgress()
     val base = colors.surfaceQuiet
-    val highlight = if (colors.dark) Color.White.copy(alpha = 0.11f) else Color(0xFFFAF8F4).copy(alpha = 0.55f)
+    val highlight = if (colors.dark) colors.ink.copy(alpha = 0.11f) else colors.surfaceFocused.copy(alpha = 0.55f)
     Box(
         modifier
             .clip(shape)
@@ -342,7 +318,7 @@ fun TvQuickActionDialog(
     items: List<TvQuickMenuItem>,
     onDismiss: () -> Unit,
 ) {
-    Dialog(
+    TvDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {

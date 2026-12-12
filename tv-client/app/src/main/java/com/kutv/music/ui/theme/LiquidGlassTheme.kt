@@ -14,10 +14,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
@@ -27,53 +30,10 @@ import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-enum class Appearance(val label: String) { DARK("深色"), LIGHT("浅色"), SYSTEM("跟随系统") }
 enum class FontScale(val label: String, val factor: Float) {
     STANDARD("标准", 1.0f),
     LARGE("偏大", 1.12f),
     EXTRA_LARGE("超大", 1.24f),
-}
-
-/**
- * 分层材质语义色板（Acoustic Obsidian · Apple 原生极简质感）。
- * 支持深色主力模式与浅色模式双套高对比度语义角色。
- */
-@Immutable
-data class GlassColors(val dark: Boolean) {
-    val base = Color(if (dark) TvDesignTokens.BG_DEEP else TvDesignTokens.LIGHT_BASE)
-    val ink = if (dark) Color.White.copy(alpha = 0.96f) else Color(TvDesignTokens.LIGHT_INK)
-    val secondary = if (dark) Color.White.copy(alpha = 0.66f) else Color(0xFF47433E)
-    val tertiary = if (dark) Color.White.copy(alpha = 0.42f) else Color(0xFF67615A)
-
-    /** 全局品牌点缀色：深色声学珊瑚红 / 浅色高对比赤陶红 */
-    val accent = Color(if (dark) 0xFFFF6B5B else 0xFFC43B31)
-    val accentSoft = accent.copy(alpha = if (dark) 0.16f else 0.13f)
-    val onAccent = if (dark) Color.White else Color(0xFFFFFBF8)
-
-    /** 语义状态色 */
-    val danger = Color(if (dark) 0xFFFF5252 else 0xFFB91C1C)
-    val dangerSoft = danger.copy(alpha = if (dark) 0.16f else 0.12f)
-    val success = Color(if (dark) 0xFF34D399 else 0xFF157A46)
-
-    /** 分层表面：静默低噪 / 抬升分组 / 聚焦高亮（浅色采用暖纸雾灰，降低电视大屏眩光） */
-    val surfaceQuiet = if (dark) Color.White.copy(alpha = 0.055f) else Color(0xFF1F1C18).copy(alpha = 0.065f)
-    val surfaceRaised = if (dark) Color.White.copy(alpha = 0.10f) else Color(0xFFEDE9E0)
-    val surfaceFocused = if (dark) Color.White.copy(alpha = 0.11f) else Color(0xFFFFFEFC)
-    val hairline = if (dark) Color.White.copy(alpha = 0.10f) else Color(0xFF1F1C18).copy(alpha = 0.14f)
-    val scrim = if (dark) Color(0xCC06070B) else Color(0x99161412)
-
-    /** 全屏播放页等富色背景下主按钮的高对比纯净色 */
-    val pureControlBg = if (dark) Color(0xFFF8F9FA) else Color(0xFF1B1917)
-    val pureControlInk = if (dark) Color(0xFF0D0F14) else Color(0xFFFAF8F4)
-
-    /** 浮层液态玻璃（TopNav / MiniPlayer / Dialog / Toast 专用，纯渐变+细描边，禁用实时模糊） */
-    val ring = if (dark) Color.White.copy(alpha = 0.90f) else Color(0xFFC94B3E)
-    val solid = if (dark) Color.White.copy(alpha = 0.16f) else Color(0xF5F6F3EE)
-    val shadow = Color(if (dark) 0xFF040508 else 0x525E5347)
-    val top = if (dark) Color.White.copy(alpha = 0.12f) else Color(0xF0F4F1EB)
-    val bottom = if (dark) Color(0xAA161A24) else Color(0xE8EAE5DC)
-    val edge = if (dark) Color.White.copy(alpha = 0.24f) else Color(0x99FFFFFF)
-    val edgeEnd = if (dark) Color.White.copy(alpha = 0.06f) else Color(0x3828231D)
 }
 
 @Immutable
@@ -91,7 +51,7 @@ data class PlaybackHighlight(
     }
 }
 
-private val LocalColors = staticCompositionLocalOf { GlassColors(true) }
+private val LocalColors = staticCompositionLocalOf { Appearance.DARK.colors(systemDark = true) }
 val glass: GlassColors @Composable get() = LocalColors.current
 val LocalAppearance = compositionLocalOf { Appearance.DARK }
 val LocalSetAppearance = staticCompositionLocalOf<(Appearance) -> Unit> { {} }
@@ -134,15 +94,17 @@ fun LiquidGlassTheme(content: @Composable () -> Unit) {
     val scaledDensity = remember(baseDensity, fontScale) {
         Density(density = baseDensity.density, fontScale = baseDensity.fontScale * fontScale.factor)
     }
-    val isDark = when (appearance) {
-        Appearance.DARK -> true
-        Appearance.LIGHT -> false
-        Appearance.SYSTEM -> isSystemInDarkTheme()
-    }
-    val colors = remember(isDark) { GlassColors(isDark) }
+    val colors = appearance.colors(isSystemInDarkTheme())
     val scheme = remember(colors) {
-        if (isDark) darkColorScheme(background = colors.base, onBackground = colors.ink, onSurface = colors.ink)
-        else lightColorScheme(background = colors.base, onBackground = colors.ink, onSurface = colors.ink)
+        if (colors.dark) darkColorScheme(
+            primary = colors.accent, onPrimary = colors.onAccent,
+            background = colors.base, onBackground = colors.ink,
+            surface = colors.solid, onSurface = colors.ink,
+        ) else lightColorScheme(
+            primary = colors.accent, onPrimary = colors.onAccent,
+            background = colors.base, onBackground = colors.ink,
+            surface = colors.solid, onSurface = colors.ink,
+        )
     }
     CompositionLocalProvider(
         LocalColors provides colors,
@@ -163,10 +125,21 @@ fun LiquidGlassTheme(content: @Composable () -> Unit) {
     }
 }
 
-private val fallback = listOf(Color(0xFF4B6B94), Color(0xFFA8645C), Color(0xFF5D5782))
+/** A Dialog owns another ComposeView, which otherwise resets the app's font scale. */
+@Composable
+internal fun TvDialog(
+    onDismissRequest: () -> Unit,
+    properties: DialogProperties,
+    content: @Composable () -> Unit,
+) {
+    val density = LocalDensity.current
+    Dialog(onDismissRequest, properties) {
+        CompositionLocalProvider(LocalDensity provides density, content = content)
+    }
+}
 
 /** Quantise a small thumbnail and keep the most frequent visually distinct colours, filtering muddy grays. */
-private fun swatches(pixels: IntArray): List<Color> {
+private fun swatches(pixels: IntArray): List<Color>? {
     val histogram = IntArray(4096)
     for (pixel in pixels) {
         if (pixel ushr 24 < 128) continue
@@ -192,7 +165,7 @@ private fun swatches(pixels: IntArray): List<Color> {
         }
         if (chosen.size == 3) break
     }
-    return if (chosen.isEmpty()) fallback else List(3) { chosen[it % chosen.size] }
+    return if (chosen.isEmpty()) null else List(3) { chosen[it % chosen.size] }
 }
 
 private val albumPaletteCache = android.util.LruCache<String, List<Color>>(128)
@@ -202,9 +175,9 @@ internal fun albumPalette(artwork: String?): List<Color> {
     val context = LocalContext.current
     val key = artwork?.trim()?.takeIf(String::isNotEmpty)
     val cached = remember(key) { key?.let(albumPaletteCache::get) }
-    val target by produceState(cached ?: fallback, key) {
+    val target by produceState(cached, key) {
         if (key == null) {
-            value = fallback
+            value = null
             return@produceState
         }
         albumPaletteCache.get(key)?.let {
@@ -219,41 +192,51 @@ internal fun albumPalette(artwork: String?): List<Color> {
                     .allowHardware(false)
                     .build()
             )
-            val bmp = result.drawable?.toBitmap(32, 32) ?: return@withContext fallback
+            val bmp = result.drawable?.toBitmap(32, 32) ?: return@withContext null
             val pixels = IntArray(1024)
             bmp.getPixels(pixels, 0, 32, 0, 0, 32, 32)
-            swatches(pixels).also { palette ->
-                if (palette !== fallback) albumPaletteCache.put(key, palette)
-            }
+            swatches(pixels)?.also { palette -> albumPaletteCache.put(key, palette) }
         }
     }
-    return target
+    return target ?: glass.ambient
 }
 
-internal val LocalAlbumAccent = compositionLocalOf { fallback.first() }
+internal val LocalAlbumAccent = compositionLocalOf { Appearance.DARK.colors(true).ambient.first() }
 
 @Composable
-internal fun AmbientBackground(target: List<Color>) {
-    val spec = tween<Color>(TvMotion.AmbientMs)
-    val first = animateColorAsState(target[0], spec, label = "artwork-left")
-    val second = animateColorAsState(target[1], spec, label = "artwork-right")
-    val third = animateColorAsState(target[2], spec, label = "artwork-bottom")
+internal fun AmbientBackground(target: List<Color>, stage: Boolean = false) {
     val colors = glass
+    // Keep a trace of the selected theme even with a vivid or monochrome cover.
+    val tints = remember(colors, target, stage) {
+        if (target === colors.ambient) target else target.mapIndexed { index, swatch ->
+            swatch.copy(alpha = if (stage) 0.82f else 0.53f).compositeOver(colors.ambient[index])
+        }
+    }
+    val spec = tween<Color>(TvMotion.AmbientMs)
+    val first = animateColorAsState(tints[0], spec, label = "artwork-left")
+    val second = animateColorAsState(tints[1], spec, label = "artwork-right")
+    val third = animateColorAsState(tints[2], spec, label = "artwork-bottom")
     Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         drawRect(colors.base)
-        // 克制透明度，呈现静谧呼吸光感，避免过曝影响文字可读性（零 Blur）
-        val opacity = if (colors.dark) 0.25f else 0.09f
-        fun bloom(color: Color, x: Float, y: Float, radius: Float) {
+        // Keep the right-hand lyric column quieter than the light behind the record.
+        val strength = if (colors.dark) 1f else 0.40f
+        fun bloom(color: Color, x: Float, y: Float, radius: Float, opacity: Float) {
             drawRect(
                 Brush.radialGradient(
-                    listOf(color.copy(alpha = opacity), color.copy(alpha = 0f)),
+                    listOf(color.copy(alpha = opacity * strength), color.copy(alpha = 0f)),
                     Offset(size.width * x, size.height * y),
                     size.width * radius,
                 )
             )
         }
-        bloom(first.value, 0.12f, 0.12f, 0.70f)
-        bloom(second.value, 0.88f, 0.22f, 0.56f)
-        bloom(third.value, 0.50f, 1.08f, 0.52f)
+        if (stage) {
+            bloom(first.value, 0.22f, 0.24f, 0.54f, 0.55f)
+            bloom(second.value, 0.56f, 1.12f, 0.64f, 0.30f)
+            bloom(third.value, 0.98f, -0.08f, 0.58f, 0.24f)
+        } else {
+            bloom(first.value, 0.04f, 0.02f, 0.66f, 0.31f)
+            bloom(second.value, 0.95f, 0.04f, 0.52f, 0.24f)
+            bloom(third.value, 0.48f, 1.14f, 0.64f, 0.20f)
+        }
     }
 }

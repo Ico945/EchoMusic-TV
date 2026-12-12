@@ -3,6 +3,7 @@ package com.kutv.music.ui
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -73,10 +74,20 @@ internal fun RepositorySearchScreen(
     var editing by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
     val field = remember { FocusRequester() }
+    val activeTab = remember { FocusRequester() }
+    val keysByIndex = remember { List(26) { FocusRequester() } }
+    var lastKey by remember { mutableIntStateOf(0) }
     val ime = LocalSoftwareKeyboardController.current
     var digits by rememberSaveable { mutableStateOf(false) }
     val hot by produceState(emptyList<String>(), content) {
         value = content.hotSearch().getOrDefault(emptyList()).take(3)
+    }
+
+    fun searchFor(keyword: String) {
+        // Give focus a stable home before the selected suggestion disappears.
+        activeTab.requestFocus()
+        query = keyword
+        term = keyword.trim()
     }
 
     LaunchedEffect(query) {
@@ -149,13 +160,13 @@ internal fun RepositorySearchScreen(
             Modifier.weight(0.84f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
             verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
         ) {
-            Text(
-                text = "搜索",
-                color = glass.ink,
-                fontSize = TvType.PageTitle,
-                lineHeight = TvType.PageTitleLine,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("搜索", color = glass.ink, fontSize = TvType.PageTitle,
+                    lineHeight = TvType.PageTitleLine, fontWeight = FontWeight.Bold)
+                Text(if (query.isBlank()) "首列按左键切换分类" else "首列按左键前往结果",
+                    color = glass.secondary, fontSize = TvType.Body, maxLines = 1)
+            }
 
             // 仅最顶部输入栏绑定 first = true，键盘第 1 行按上先回到输入栏再回 TopNav
             if (editing) {
@@ -210,6 +221,7 @@ internal fun RepositorySearchScreen(
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         letters.forEachIndexed { column, ch ->
+                            val index = row * 7 + column
                             GlassAction(
                                 onClick = { query += ch.lowercaseChar() },
                                 modifier = Modifier
@@ -217,6 +229,11 @@ internal fun RepositorySearchScreen(
                                     .heightIn(min = 35.dp)
                                     .then(if (row == 0 && column == 0) Modifier.focusRequester(first) else Modifier)
                                     .contentEdges(first = false, entry = row == 0 && column == 0)
+                                    .focusRequester(keysByIndex[index])
+                                    .onFocusChanged { if (it.isFocused) lastKey = index }
+                                    .focusProperties {
+                                        if (column == 0) left = activeTab
+                                    }
                                     .testTag("key-$ch"),
                                 size = FocusSize.ROW,
                                 surfaceStyle = SurfaceStyle.QUIET,
@@ -235,7 +252,7 @@ internal fun RepositorySearchScreen(
                 }
             }
 
-            // 功能键行（无热搜与历史时承接 last = true 直达 MiniPlayer）
+            // 无历史记录时，功能键行下接播放条。
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val actions = listOf(
                     (if (digits) "ABC" else "123") to { digits = !digits },
@@ -249,7 +266,7 @@ internal fun RepositorySearchScreen(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 34.dp)
-                            .then(if (hot.isEmpty() && searchHistory.isEmpty()) Modifier.contentEdges(last = true) else Modifier),
+                            .then(if (searchHistory.isEmpty()) Modifier.contentEdges(last = true) else Modifier),
                         size = FocusSize.ROW,
                         surfaceStyle = SurfaceStyle.RAISED,
                         shapeOverride = RoundedCornerShape(TvRadius.SM),
@@ -279,6 +296,7 @@ internal fun RepositorySearchScreen(
                     )
                     GlassAction(
                         onClick = {
+                            first.requestFocus()
                             searchHistory = emptyList()
                             saveSearchHistory(historyPrefs, emptyList())
                         },
@@ -299,10 +317,10 @@ internal fun RepositorySearchScreen(
                 ) {
                     items(searchHistory, key = { it }) { item ->
                         GlassAction(
-                            onClick = { query = item },
+                            onClick = { searchFor(item) },
                             modifier = Modifier
                                 .heightIn(min = 34.dp)
-                                .then(if (hot.isEmpty()) Modifier.contentEdges(last = true) else Modifier),
+                                .contentEdges(last = true),
                             size = FocusSize.ROW,
                             surfaceStyle = SurfaceStyle.QUIET,
                             shapeOverride = pillShape,
@@ -320,42 +338,17 @@ internal fun RepositorySearchScreen(
                 }
             }
 
-            if (hot.isNotEmpty()) {
-                Spacer(Modifier.height(TvSpace.XXS))
-                Text(
-                    text = "大家在搜",
-                    color = glass.secondary,
-                    fontSize = TvType.Body,
-                    fontWeight = FontWeight.Medium,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    hot.forEach { word ->
-                        GlassAction(
-                            onClick = { query = word },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 36.dp)
-                                .contentEdges(last = true),
-                            size = FocusSize.ROW,
-                            surfaceStyle = SurfaceStyle.QUIET,
-                            shapeOverride = pillShape,
-                        ) {
-                            Text(
-                                text = word,
-                                modifier = Modifier.padding(horizontal = TvSpace.XS),
-                                color = glass.ink,
-                                fontSize = TvType.Body,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
         }
 
-        // 右侧结果与分类区
-        Column(Modifier.weight(1.22f).fillMaxHeight()) {
+        // A left exit returns to the letter that was used, including after changing keysets.
+        Column(Modifier.weight(1.22f).fillMaxHeight().padding(top = TvSpace.XS)
+            .focusProperties {
+                onExit = {
+                    if (requestedFocusDirection == FocusDirection.Left) {
+                        keysByIndex[if (digits && lastKey >= 10) 0 else lastKey].requestFocus()
+                    }
+                }
+            }.focusGroup()) {
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.XS)) {
                 val categories = listOf(
                     SearchCategory.SONG to "歌曲",
@@ -370,6 +363,7 @@ internal fun RepositorySearchScreen(
                             .widthIn(min = 78.dp)
                             .heightIn(min = 38.dp)
                             .contentEdges(first = true, entry = false)
+                            .then(if (active) Modifier.focusRequester(activeTab) else Modifier)
                             .semantics { selected = active },
                         selected = active,
                         surfaceStyle = if (active) SurfaceStyle.RAISED else SurfaceStyle.QUIET,
@@ -390,11 +384,37 @@ internal fun RepositorySearchScreen(
                 }
             }
             Spacer(Modifier.height(TvSpace.SM))
-            if (term.isEmpty() || term != query.trim()) {
+            if (query.isBlank() && hot.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = TvSpace.XXS, vertical = TvSpace.SM),
+                    verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
+                ) {
+                    Text("大家在搜", color = glass.ink, fontSize = TvType.SectionTitle,
+                        fontWeight = FontWeight.Bold)
+                    hot.forEachIndexed { index, word ->
+                        GlassAction(
+                            onClick = { searchFor(word) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp)
+                                .contentEdges(last = index == hot.lastIndex),
+                            size = FocusSize.ROW,
+                            surfaceStyle = SurfaceStyle.QUIET,
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = TvSpace.LG),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(TvSpace.MD)) {
+                                Text("0${index + 1}", fontSize = TvType.Title, style = TvType.TabularStyle,
+                                    color = if (index == 0) glass.accent else glass.secondary)
+                                Text(word, color = glass.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            } else if (term.isEmpty() || term != query.trim()) {
                 TvStatePanel(
                     iconRes = R.drawable.ic_nav_search,
                     title = if (query.isBlank()) "探索音乐" else "正在搜索…",
-                    message = if (query.isBlank()) "使用左侧键盘输入关键词，或点选下方热门搜索" else "正在查找与“${query.trim()}”相关的结果",
+                    message = if (query.isBlank()) "输入歌名、歌手或拼音首字母" else "正在查找与“${query.trim()}”相关的结果",
                 )
             } else key(term, category) {
                 if (category == SearchCategory.SONG) {

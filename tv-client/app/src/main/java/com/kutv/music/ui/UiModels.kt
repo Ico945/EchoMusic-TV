@@ -24,6 +24,26 @@ enum class PlayerViewMode(val label: String) {
 fun activeLyricIndex(lines: List<TimedLyricLine>, positionMs: Long): Int =
     lines.indexOfLast { it.startMs <= positionMs }
 
+/** Don't replace a real one-line lyric with the instrumental layout. */
+internal fun instrumentalCaption(lines: List<TimedLyricLine>): String? {
+    if (lines.isEmpty()) return "暂无同步歌词"
+    val text = lines.singleOrNull()?.text?.trim() ?: return null
+    return when (text.trimEnd('。', '！', '!').replace(" ", "").replace(',', '，')) {
+        "纯音乐", "纯音乐，请欣赏", "纯音乐请欣赏", "暂无歌词", "暂无同步歌词" -> text
+        else -> null
+    }
+}
+
+internal fun seekPreview(position: Long, duration: Long, direction: Int, streak: Int): Long? {
+    if (duration <= 0L) return null
+    val step = when {
+        streak >= 7 -> 30_000L
+        streak >= 3 -> 20_000L
+        else -> 10_000L
+    }
+    return (position + direction * step).coerceIn(0L, duration)
+}
+
 enum class ConnectionAction {
     RETRY,
     EDIT_URL,
