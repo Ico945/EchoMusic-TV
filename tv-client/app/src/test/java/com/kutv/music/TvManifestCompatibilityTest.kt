@@ -12,15 +12,24 @@ import org.junit.Test
 import org.w3c.dom.Element
 
 class TvManifestCompatibilityTest {
-    @Test
-    fun `TV features remain optional while the Leanback launcher stays enabled`() {
+    private val document by lazy {
         val manifest = File("src/main/AndroidManifest.xml")
         assertTrue("AndroidManifest.xml must be available to the JVM test", manifest.isFile)
 
-        val document = DocumentBuilderFactory.newInstance().apply {
+        DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
         }.newDocumentBuilder().parse(manifest)
+    }
 
+    private val mainActivity by lazy {
+        val activities = document.getElementsByTagName("activity")
+        (0 until activities.length)
+            .map { activities.item(it) as Element }
+            .single { it.androidAttribute("name") == ".MainActivity" }
+    }
+
+    @Test
+    fun `TV features remain optional while the Leanback launcher stays enabled`() {
         val features = document.getElementsByTagName("uses-feature")
         val featureRequirements = buildMap {
             for (index in 0 until features.length) {
@@ -37,7 +46,7 @@ class TvManifestCompatibilityTest {
         assertEquals("false", featureRequirements["android.hardware.touchscreen"])
         assertEquals("false", featureRequirements["android.hardware.microphone"])
 
-        val categories = document.getElementsByTagName("category")
+        val categories = mainActivity.getElementsByTagName("category")
         val hasLeanbackLauncher = (0 until categories.length).any { index ->
             (categories.item(index) as Element).androidAttribute("name") ==
                 "android.intent.category.LEANBACK_LAUNCHER"
@@ -51,18 +60,24 @@ class TvManifestCompatibilityTest {
             application!!.androidAttribute("banner").isNotBlank(),
         )
 
-        val activities = document.getElementsByTagName("activity")
-        val mainActivity = (0 until activities.length)
-            .map { activities.item(it) as Element }
-            .firstOrNull { it.androidAttribute("name") == ".MainActivity" }
-        assertNotNull("The manifest must declare MainActivity", mainActivity)
-        assertEquals("landscape", mainActivity!!.androidAttribute("screenOrientation"))
+        assertEquals("landscape", mainActivity.androidAttribute("screenOrientation"))
 
         // Some TV launchers query the activity icon instead of loading its banner.
         val banner = application.androidAttribute("banner")
         assertEquals(banner, mainActivity.androidAttribute("banner"))
         assertEquals(banner, mainActivity.androidAttribute("icon"))
         assertEquals("@mipmap/ic_launcher", application.androidAttribute("icon"))
+    }
+
+    @Test
+    fun `TCL desktop tile is declared on the launch activity and resolves to a 306 by 196 asset`() {
+        val metadata = mainActivity.getElementsByTagName("meta-data")
+        val tile = (0 until metadata.length)
+            .map { metadata.item(it) as Element }
+            .single { it.androidAttribute("name") == "beidouui_icon" }
+        val filename = tile.androidAttribute("value")
+        assertEquals("beidouui_icon.png", filename)
+        assertPngSize(File("src/main/assets", filename), 306, 196)
     }
 
     @Test
@@ -73,12 +88,16 @@ class TvManifestCompatibilityTest {
             "Do not restore the oversized vector fallback",
             !File("src/main/res/drawable/tv_banner.xml").exists(),
         )
-        val pngHeader = banner.inputStream().use { it.readNBytes(24) }
-        assertEquals("The TV banner must contain a PNG IHDR header", 24, pngHeader.size)
+        assertPngSize(banner, 320, 180)
+    }
+
+    private fun assertPngSize(file: File, width: Int, height: Int) {
+        val pngHeader = file.inputStream().use { it.readNBytes(24) }
+        assertEquals("$file must contain a PNG IHDR header", 24, pngHeader.size)
         assertEquals("IHDR", String(pngHeader, 12, 4, StandardCharsets.US_ASCII))
         val dimensions = ByteBuffer.wrap(pngHeader).order(ByteOrder.BIG_ENDIAN)
-        assertEquals(320, dimensions.getInt(16))
-        assertEquals(180, dimensions.getInt(20))
+        assertEquals(width, dimensions.getInt(16))
+        assertEquals(height, dimensions.getInt(20))
     }
 
     private fun Element.androidAttribute(name: String): String =

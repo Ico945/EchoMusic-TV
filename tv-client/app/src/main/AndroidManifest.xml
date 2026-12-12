@@ -53,6 +53,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- TCL 自带桌面从启动 Activity 读取 assets 下的横版图标文件名。 -->
+            <meta-data
+                android:name="beidouui_icon"
+                android:value="beidouui_icon.png" />
         </activity>
 
         <provider
