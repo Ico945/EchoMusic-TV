@@ -57,6 +57,12 @@ class TvManifestCompatibilityTest {
             .firstOrNull { it.androidAttribute("name") == ".MainActivity" }
         assertNotNull("The manifest must declare MainActivity", mainActivity)
         assertEquals("landscape", mainActivity!!.androidAttribute("screenOrientation"))
+
+        // Some TV launchers query the activity icon instead of loading its banner.
+        val banner = application.androidAttribute("banner")
+        assertEquals(banner, mainActivity.androidAttribute("banner"))
+        assertEquals(banner, mainActivity.androidAttribute("icon"))
+        assertEquals("@mipmap/ic_launcher", application.androidAttribute("icon"))
     }
 
     @Test

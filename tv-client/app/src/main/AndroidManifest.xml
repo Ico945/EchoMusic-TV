@@ -43,6 +43,7 @@
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:banner="@drawable/tv_banner"
+            android:icon="@drawable/tv_banner"
             android:screenOrientation="landscape"
             tools:ignore="DiscouragedApi"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode">
