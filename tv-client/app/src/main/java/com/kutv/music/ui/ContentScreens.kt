@@ -1,6 +1,8 @@
 package com.kutv.music.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -8,6 +10,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
@@ -33,6 +36,10 @@ import com.kutv.music.ui.components.TvStatePanel
 import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.launch
 
+// Leave roughly one adjacent track visible before the next D-pad step.
+private val songListScroll = TvKeepInViewSpec(marginFraction = 0.18f)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SongList(
     title: String,
@@ -76,42 +83,44 @@ internal fun SongList(
         focus?.scrollToEntry = enter
         onDispose { if (focus?.scrollToEntry === enter) focus.scrollToEntry = null }
     }
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxWidth().fadingListEdges(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        contentPadding = browsePadding(),
-        verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
-    ) {
-        // 页头始终占单个 item，保证定位索引（如 DailySelectionTest 第 30 项）稳定
-        item {
-            when {
-                onPlayAll == null -> DetailTitle(title)
-                focusPlayAllFirst -> DailySelectionHeader(title, tracks.size, onPlayAll)
-                else -> CollectionListHeader(
-                    title = title,
-                    count = tracks.size,
-                    hasMore = hasMore,
-                    headerDetail = headerDetail,
-                    artworkUrl = artworkUrl,
-                    playAll = onPlayAll,
+    CompositionLocalProvider(LocalBringIntoViewSpec provides songListScroll) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxWidth().fadingListEdges(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            contentPadding = browsePadding(),
+            verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
+        ) {
+            // 页头始终占单个 item，保证定位索引（如 DailySelectionTest 第 30 项）稳定
+            item {
+                when {
+                    onPlayAll == null -> DetailTitle(title)
+                    focusPlayAllFirst -> DailySelectionHeader(title, tracks.size, onPlayAll)
+                    else -> CollectionListHeader(
+                        title = title,
+                        count = tracks.size,
+                        hasMore = hasMore,
+                        headerDetail = headerDetail,
+                        artworkUrl = artworkUrl,
+                        playAll = onPlayAll,
+                    )
+                }
+            }
+            itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+                val isFirstRow = index == 0
+                TrackRow(
+                    index = index,
+                    track = track,
+                    onClick = { play(track, tracks) },
+                    modifier = Modifier.contentEdges(
+                        first = isFirstRow && onPlayAll == null,
+                        entry = isFirstRow && (onPlayAll == null || !focusPlayAllFirst),
+                        last = index == tracks.lastIndex && footer == null,
+                    ),
                 )
             }
+            if (footer != null) item { footer() }
         }
-        itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
-            val isFirstRow = index == 0
-            TrackRow(
-                index = index,
-                track = track,
-                onClick = { play(track, tracks) },
-                modifier = Modifier.contentEdges(
-                    first = isFirstRow && onPlayAll == null,
-                    entry = isFirstRow && (onPlayAll == null || !focusPlayAllFirst),
-                    last = index == tracks.lastIndex && footer == null,
-                ),
-            )
-        }
-        if (footer != null) item { footer() }
     }
 }
 

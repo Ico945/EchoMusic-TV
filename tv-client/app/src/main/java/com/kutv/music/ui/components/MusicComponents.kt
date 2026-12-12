@@ -1,7 +1,5 @@
 package com.kutv.music.ui.components
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
@@ -19,12 +17,12 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -248,21 +246,23 @@ fun TrackRow(
         )
     }
 
-    Row(
+    // The action strip overlays its own reserved space before the duration. It can
+    // appear, disappear or gain an MV button without remeasuring the main target.
+    val durationWidth = with(LocalDensity.current) { 50.sp.toDp() }
+    val actionsWidth = 38.dp * 3 + TvSpace.XS * 2
+    Box(
         Modifier.fillMaxWidth().onFocusChanged { active = it.hasFocus }.focusGroup(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+        contentAlignment = Alignment.CenterEnd,
     ) {
         GlassAction(
             onClick = onClick,
             modifier = modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .focusRequester(main)
                 .focusProperties { if (active && actions != null) right = first }
                 .testTag("track-${track.id}"),
-            selected = active || current,
-            size = FocusSize.ROW,
-            surfaceStyle = if (active) SurfaceStyle.RAISED else SurfaceStyle.NONE,
+            size = FocusSize.TRACK,
+            surfaceStyle = if (active) SurfaceStyle.QUIET else SurfaceStyle.NONE,
             extraOverlayColor = if (current) glass.accentSoft else Color.Unspecified,
             onLongClick = if (actions != null) ({ menuVisible = true }) else null,
         ) {
@@ -314,8 +314,12 @@ fun TrackRow(
                     )
                 }
                 Spacer(Modifier.width(TvSpace.SM))
+                if (actions != null) Spacer(Modifier.width(actionsWidth))
                 Text(
                     text = if (track.durationMs > 0) clockTime(track.durationMs) else "—",
+                    modifier = if (actions != null) Modifier.width(durationWidth) else Modifier,
+                    maxLines = 1,
+                    textAlign = TextAlign.End,
                     color = glass.secondary,
                     fontSize = TvType.NumericMeta,
                     lineHeight = TvType.NumericMetaLine,
@@ -330,14 +334,10 @@ fun TrackRow(
                     value = actions.findVideo(track)
                 }
             }
-            val fade = remember { Animatable(0f) }
-            LaunchedEffect(Unit) { fade.animateTo(1f, tween(130)) }
             Row(
                 Modifier
-                    .graphicsLayer {
-                        alpha = fade.value
-                        translationX = (1f - fade.value) * 7.dp.toPx()
-                    }
+                    .padding(end = TvSpace.MD + durationWidth)
+                    .width(actionsWidth)
                     .onPreviewKeyEvent {
                         if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val dir = when (it.key) {
@@ -349,7 +349,7 @@ fun TrackRow(
                         manager.moveFocus(dir)
                         true
                     },
-                horizontalArrangement = Arrangement.spacedBy(TvSpace.XS),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 val liked = track.favoriteKey() in actions.favorites
                 ActionIcon(

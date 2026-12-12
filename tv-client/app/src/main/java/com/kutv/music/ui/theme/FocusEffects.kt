@@ -1,5 +1,6 @@
 package com.kutv.music.ui.theme
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -27,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
@@ -46,6 +48,7 @@ import com.kutv.music.ui.LocalShellFocus
 enum class FocusSize(val scale: Float) {
     CARD(TvDesignTokens.HERO_FOCUS_SCALE),
     ROW(TvDesignTokens.FOCUS_SCALE),
+    TRACK(1f),
     PILL(TvDesignTokens.FOCUS_SCALE),
 }
 
@@ -107,6 +110,22 @@ fun Modifier.glassFocus(
     pressed: Boolean = false,
 ): Modifier {
     val colors = glass
+    if (size == FocusSize.TRACK) {
+        // Drop the previous row's ring immediately, even during fast D-pad repeats.
+        // Only the new outline brightens. Text and artwork stay on their pixel grid.
+        if (!focused) return this
+        val strength = remember { Animatable(0.60f) }
+        LaunchedEffect(Unit) { strength.animateTo(1f, tween(100, easing = easeOut)) }
+        return drawWithCache {
+            val outline = shape.createOutline(this.size, layoutDirection, this)
+            val stroke = Stroke(2.dp.toPx())
+            onDrawWithContent {
+                drawContent()
+                if (pressed) drawOutline(outline, colors.accentSoft)
+                drawOutline(outline, colors.ring, alpha = strength.value, style = stroke)
+            }
+        }
+    }
     val fraction = animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
         animationSpec = tween(TvMotion.FocusMs, easing = easeOut),
@@ -234,15 +253,13 @@ internal fun GlassAction(
             val native = keyEvent.nativeKeyEvent
             when (native.action) {
                 android.view.KeyEvent.ACTION_DOWN -> {
-                    if (native.repeatCount == 4) {
+                    if (native.repeatCount == 0) longPressConsumed = false
+                    // Some remotes send one flagged repeat, others only increment repeatCount.
+                    if (!longPressConsumed && (native.isLongPress || native.repeatCount >= 4)) {
                         longPressConsumed = true
                         onLongClick()
-                        true
-                    } else if (native.repeatCount > 4 && longPressConsumed) {
-                        true
-                    } else {
-                        false
                     }
+                    longPressConsumed
                 }
                 android.view.KeyEvent.ACTION_UP -> {
                     if (longPressConsumed) {
