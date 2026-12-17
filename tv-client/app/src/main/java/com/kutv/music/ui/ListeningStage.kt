@@ -1,5 +1,11 @@
 package com.kutv.music.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -15,11 +21,23 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.kutv.music.ui.theme.*
 
-/** A quiet, static illustration for recordings without timed lyrics. */
+/** A quiet wave illustration for recordings without timed lyrics. */
 @Composable
-internal fun ListeningStage(caption: String) {
+internal fun ListeningStage(caption: String, isPlaying: Boolean = false) {
     val colors = glass
     val hue = lerp(LocalAlbumAccent.current, colors.ink, 0.46f)
+    val breath = if (isPlaying) {
+        val transition = rememberInfiniteTransition(label = "listening-stage")
+        transition.animateFloat(
+            initialValue = 0.78f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(3_800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "wave-breath",
+        )
+    } else null
     Column(
         Modifier.fillMaxWidth().testTag("player-lyrics").padding(horizontal = TvSpace.LG),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -42,7 +60,8 @@ internal fun ListeningStage(caption: String) {
                 }
             }
             onDrawBehind {
-                waves.forEach { drawPath(it, gradient, alpha = 0.64f, style = stroke) }
+                val factor = breath?.value ?: 0.86f
+                waves.forEach { drawPath(it, gradient, alpha = 0.66f * factor, style = stroke) }
             }
         })
         Text(

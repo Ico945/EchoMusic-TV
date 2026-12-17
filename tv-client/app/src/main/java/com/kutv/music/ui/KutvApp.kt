@@ -12,6 +12,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -390,7 +392,7 @@ internal fun mergeNowPlayingTrack(current: Track, bound: Track?): Track =
     )
 
 @Composable
-private fun QualitySettings(
+internal fun QualitySettings(
     settings: TvSettingsRepository,
     updateState: UpdateUiState,
     onCheckUpdate: () -> Unit,
@@ -523,8 +525,16 @@ private fun SettingChoice(label: String, selected: Boolean, modifier: Modifier, 
     }
 }
 
+private data class UpdateActionSpec(
+    val primaryLabel: String,
+    val primaryEmphasis: ButtonEmphasis,
+    val onPrimary: () -> Unit,
+    val secondaryLabel: String? = null,
+    val onSecondary: (() -> Unit)? = null,
+)
+
 @Composable
-private fun UpdateSettingsCard(
+internal fun UpdateSettingsCard(
     updateState: UpdateUiState,
     onCheckUpdate: () -> Unit,
     onDownloadAndInstall: () -> Unit,
@@ -534,6 +544,9 @@ private fun UpdateSettingsCard(
 ) {
     val cardShape = RoundedCornerShape(TvRadius.LG)
     val versionText = "v${BuildConfig.VERSION_NAME}"
+    val primaryFocus = remember { FocusRequester() }
+    var secondaryFocused by remember { mutableStateOf(false) }
+
     val latestRelease = when (updateState) {
         is UpdateUiState.Available -> updateState.release
         is UpdateUiState.Downloading -> updateState.release
@@ -566,61 +579,175 @@ private fun UpdateSettingsCard(
         is UpdateUiState.PermissionRequired -> "需要授予「安装未知应用」权限后，才能直接安装 ${updateState.release.tagName}"
         is UpdateUiState.Error -> updateState.message
     }
+    val spec = when (updateState) {
+        UpdateUiState.Idle,
+        is UpdateUiState.UpToDate,
+        -> UpdateActionSpec(
+            primaryLabel = "检查更新",
+            primaryEmphasis = ButtonEmphasis.SECONDARY,
+            onPrimary = onCheckUpdate,
+        )
+        UpdateUiState.Checking -> UpdateActionSpec(
+            primaryLabel = "正在检查…",
+            primaryEmphasis = ButtonEmphasis.SECONDARY,
+            onPrimary = {},
+        )
+        is UpdateUiState.Available -> UpdateActionSpec(
+            primaryLabel = "下载并安装",
+            primaryEmphasis = ButtonEmphasis.PRIMARY,
+            onPrimary = onDownloadAndInstall,
+            secondaryLabel = "重新检查",
+            onSecondary = onCheckUpdate,
+        )
+        is UpdateUiState.Downloading -> UpdateActionSpec(
+            primaryLabel = "取消下载",
+            primaryEmphasis = ButtonEmphasis.SECONDARY,
+            onPrimary = onCancelDownload,
+        )
+        is UpdateUiState.ReadyToInstall -> UpdateActionSpec(
+            primaryLabel = "立即安装",
+            primaryEmphasis = ButtonEmphasis.PRIMARY,
+            onPrimary = onInstallDownloaded,
+            secondaryLabel = "重新下载",
+            onSecondary = onDownloadAndInstall,
+        )
+        is UpdateUiState.PermissionRequired -> UpdateActionSpec(
+            primaryLabel = "去开启安装权限",
+            primaryEmphasis = ButtonEmphasis.PRIMARY,
+            onPrimary = onOpenInstallPermission,
+            secondaryLabel = "立即安装",
+            onSecondary = onInstallDownloaded,
+        )
+        is UpdateUiState.Error -> if (updateState.release != null) {
+            UpdateActionSpec(
+                primaryLabel = "重试下载",
+                primaryEmphasis = ButtonEmphasis.PRIMARY,
+                onPrimary = onDownloadAndInstall,
+                secondaryLabel = "重新检查",
+                onSecondary = onCheckUpdate,
+            )
+        } else {
+            UpdateActionSpec(
+                primaryLabel = "重试检查",
+                primaryEmphasis = ButtonEmphasis.PRIMARY,
+                onPrimary = onCheckUpdate,
+            )
+        }
+    }
+    val hasSecondary = spec.secondaryLabel != null && spec.onSecondary != null
+    LaunchedEffect(hasSecondary) {
+        if (!hasSecondary && secondaryFocused) {
+            secondaryFocused = false
+            runCatching { primaryFocus.requestFocus() }
+        }
+    }
 
     Column(
         Modifier
             .fillMaxWidth()
             .background(glass.surfaceRaised, cardShape)
-            .padding(horizontal = TvSpace.LG, vertical = TvSpace.MD)
+            .padding(horizontal = TvSpace.LG, vertical = TvSpace.LG)
             .testTag("update-section"),
         verticalArrangement = Arrangement.spacedBy(TvSpace.SM),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvSpace.SM),
-            ) {
-                Text(
-                    text = "软件更新",
-                    color = glass.ink,
-                    fontSize = TvType.SectionTitle,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Box(
-                    Modifier
-                        .background(glass.surfaceQuiet, pillShape)
-                        .padding(horizontal = TvSpace.SM, vertical = 3.dp),
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpace.XXS)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TvSpace.SM),
                 ) {
                     Text(
-                        text = versionText,
-                        color = glass.secondary,
-                        fontSize = TvType.Body,
-                        fontWeight = FontWeight.Medium,
+                        text = "软件更新",
+                        color = glass.ink,
+                        fontSize = TvType.SectionTitle,
+                        fontWeight = FontWeight.Bold,
                     )
-                }
-                if (latestRelease != null) {
                     Box(
                         Modifier
-                            .background(glass.accentSoft, pillShape)
+                            .background(glass.surfaceQuiet, pillShape)
                             .padding(horizontal = TvSpace.SM, vertical = 3.dp),
                     ) {
                         Text(
-                            text = "有新版本 ${latestRelease.tagName}",
-                            color = glass.accent,
+                            text = versionText,
+                            color = glass.secondary,
                             fontSize = TvType.Body,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    if (latestRelease != null) {
+                        Box(
+                            Modifier
+                                .background(glass.accentSoft, pillShape)
+                                .padding(horizontal = TvSpace.SM, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "有新版本 ${latestRelease.tagName}",
+                                color = glass.accent,
+                                fontSize = TvType.Body,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = statusDescription,
+                    color = if (updateState is UpdateUiState.Error) glass.danger else glass.secondary,
+                    fontSize = TvType.Body,
+                    lineHeight = TvType.BodyLine,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // Always keep the primary button mounted so async state updates preserve focus.
+            Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
+                GlassButton(
+                    onClick = spec.onPrimary,
+                    modifier = Modifier
+                        .focusRequester(primaryFocus)
+                        .contentEdges(last = true)
+                        .testTag("update-action-primary"),
+                    emphasis = spec.primaryEmphasis,
+                ) {
+                    Text(
+                        text = spec.primaryLabel,
+                        fontSize = TvType.Title,
+                        lineHeight = TvType.TitleLine,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+                val secLabel = spec.secondaryLabel
+                val secAction = spec.onSecondary
+                if (secLabel != null && secAction != null) {
+                    GlassButton(
+                        onClick = {
+                            if (secondaryFocused) {
+                                secondaryFocused = false
+                                runCatching { primaryFocus.requestFocus() }
+                            }
+                            secAction()
+                        },
+                        modifier = Modifier
+                            .onFocusChanged { secondaryFocused = it.isFocused }
+                            .contentEdges(last = true)
+                            .testTag("update-action-secondary"),
+                        emphasis = ButtonEmphasis.SECONDARY,
+                    ) {
+                        Text(
+                            text = secLabel,
+                            fontSize = TvType.Title,
+                            lineHeight = TvType.TitleLine,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                         )
                     }
                 }
             }
-            Text(
-                text = statusDescription,
-                color = if (updateState is UpdateUiState.Error) glass.danger else glass.secondary,
-                fontSize = TvType.Body,
-                lineHeight = TvType.BodyLine,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
 
         if (updateState is UpdateUiState.Downloading) {
@@ -640,114 +767,6 @@ private fun UpdateSettingsCard(
                             .fillMaxWidth(fraction)
                             .background(glass.accent, pillShape),
                     )
-                }
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.SM)) {
-            when (updateState) {
-                UpdateUiState.Idle,
-                is UpdateUiState.UpToDate,
-                -> {
-                    GlassButton(
-                        onClick = onCheckUpdate,
-                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
-                        emphasis = ButtonEmphasis.SECONDARY,
-                    ) {
-                        Text("检查更新", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
-                    }
-                }
-                UpdateUiState.Checking -> {
-                    GlassButton(
-                        onClick = {},
-                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
-                        emphasis = ButtonEmphasis.SECONDARY,
-                    ) {
-                        Text("正在检查…", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
-                    }
-                }
-                is UpdateUiState.Available -> {
-                    GlassButton(
-                        onClick = onDownloadAndInstall,
-                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
-                        emphasis = ButtonEmphasis.PRIMARY,
-                    ) {
-                        Text("下载并安装", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
-                    }
-                    GlassButton(
-                        onClick = onCheckUpdate,
-                        modifier = Modifier.contentEdges(last = true).testTag("update-action-secondary"),
-                        emphasis = ButtonEmphasis.SECONDARY,
-                    ) {
-                        Text("重新检查", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
-                    }
-                }
-                is UpdateUiState.Downloading -> {
-                    GlassButton(
-                        onClick = onCancelDownload,
-                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
-                        emphasis = ButtonEmphasis.SECONDARY,
-                    ) {
-                        Text("取消下载", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
-                    }
-                }
-                is UpdateUiState.ReadyToInstall -> {
-                    GlassButton(
-                        onClick = onInstallDownloaded,
-                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
-                        emphasis = ButtonEmphasis.PRIMARY,
-                    ) {
-                        Text("立即安装", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
-                    }
-                    GlassButton(
-                        onClick = onDownloadAndInstall,
-                        modifier = Modifier.contentEdges(last = true).testTag("update-action-secondary"),
-                        emphasis = ButtonEmphasis.SECONDARY,
-                    ) {
-                        Text("重新下载", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
-                    }
-                }
-                is UpdateUiState.PermissionRequired -> {
-                    GlassButton(
-                        onClick = onOpenInstallPermission,
-                        modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
-                        emphasis = ButtonEmphasis.PRIMARY,
-                    ) {
-                        Text("去开启安装权限", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
-                    }
-                    GlassButton(
-                        onClick = onInstallDownloaded,
-                        modifier = Modifier.contentEdges(last = true).testTag("update-action-secondary"),
-                        emphasis = ButtonEmphasis.SECONDARY,
-                    ) {
-                        Text("立即安装", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
-                    }
-                }
-                is UpdateUiState.Error -> {
-                    if (updateState.release != null) {
-                        GlassButton(
-                            onClick = onDownloadAndInstall,
-                            modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
-                            emphasis = ButtonEmphasis.PRIMARY,
-                        ) {
-                            Text("重试下载", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
-                        }
-                        GlassButton(
-                            onClick = onCheckUpdate,
-                            modifier = Modifier.contentEdges(last = true).testTag("update-action-secondary"),
-                            emphasis = ButtonEmphasis.SECONDARY,
-                        ) {
-                            Text("重新检查", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
-                        }
-                    } else {
-                        GlassButton(
-                            onClick = onCheckUpdate,
-                            modifier = Modifier.contentEdges(last = true).testTag("update-action-primary"),
-                            emphasis = ButtonEmphasis.PRIMARY,
-                        ) {
-                            Text("重试检查", fontSize = TvType.Title, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
                 }
             }
         }

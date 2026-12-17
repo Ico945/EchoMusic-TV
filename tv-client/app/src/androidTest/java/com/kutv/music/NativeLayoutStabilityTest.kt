@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -21,6 +22,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import com.kutv.music.application.content.ShareProjection
 import com.kutv.music.application.playback.PlayerSnapshot
+import com.kutv.music.application.settings.TvSettingsRepository
 import com.kutv.music.core.model.AlbumDetail
 import com.kutv.music.core.model.ArtistDetail
 import com.kutv.music.core.model.Comment
@@ -44,18 +46,22 @@ import com.kutv.music.core.model.Track
 import com.kutv.music.core.model.UserProfile
 import com.kutv.music.data.ExperienceMusicRepository
 import com.kutv.music.data.TvContentRepository
+import com.kutv.music.direct.MemoryDirectKeyValueStore
 import com.kutv.music.ui.AppShell
 import com.kutv.music.ui.BrowseDestination
 import com.kutv.music.ui.BrowseFeeds
 import com.kutv.music.ui.ImmersiveKeyDisposition
 import com.kutv.music.ui.LocalSongActions
 import com.kutv.music.ui.NowPlayingScreen
+import com.kutv.music.ui.QualitySettings
 import com.kutv.music.ui.RepositorySearchScreen
 import com.kutv.music.ui.ShellFocus
 import com.kutv.music.ui.SongActions
 import com.kutv.music.ui.TopDestination
 import com.kutv.music.ui.classifyImmersiveKey
 import com.kutv.music.ui.theme.LiquidGlassTheme
+import com.kutv.music.update.GithubReleaseInfo
+import com.kutv.music.update.UpdateUiState
 import kotlinx.coroutines.CompletableDeferred
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -723,5 +729,144 @@ class NativeLayoutStabilityTest {
             abs(albumUnfocusedBefore.left.value - albumOnPlaylist.left.value) <= 1f &&
                 abs(albumUnfocusedBefore.top.value - albumOnPlaylist.top.value) <= 1f,
         )
+    }
+
+    @Test
+    fun nowPlayingHidingControlsDoesNotFlashLyricJumpHintOrLoseRestoreTarget() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val track = sampleTrack()
+        val lyrics = sampleLyrics()
+
+        ui.setContent {
+            LiquidGlassTheme {
+                CompositionLocalProvider(LocalSongActions provides SongActions(emptySet(), {}, {}, {})) {
+                    NowPlayingScreen(
+                        player = PlayerSnapshot(
+                            currentTrack = track,
+                            isPlaying = true,
+                            positionMs = 1_000L,
+                            durationMs = 220_000L,
+                            queue = listOf(track),
+                            queueIndex = 0,
+                            lyrics = lyrics,
+                        ),
+                        track = track,
+                        seek = {},
+                        toggle = {},
+                        previous = {},
+                        next = {},
+                        mode = {},
+                        select = {},
+                        media = { false },
+                        suspended = false,
+                        close = {},
+                    )
+                }
+            }
+        }
+
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-play").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("player-play").assertIsFocused()
+
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.mainClock.advanceTimeBy(9_900)
+            // 逐帧跨越 10 秒自动隐藏阈值，验证每一帧都不会把焦点闪切到歌词跳转提示或进度条提示
+            repeat(40) {
+                ui.mainClock.advanceTimeBy(16)
+                ui.onNodeWithText("按确认键跳转", substring = true).assertDoesNotExist()
+                ui.onNodeWithText("快进", substring = true).assertDoesNotExist()
+            }
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-asleep").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("player-asleep").assertIsFocused()
+        ui.onNodeWithText("按确认键跳转", substring = true).assertDoesNotExist()
+
+        // 唤醒后焦点应直接回到原停靠按钮（player-play），而不是被误写成歌词区
+        remote.pressDPadUp()
+        ui.waitUntil(3_000) { ui.onAllNodesWithTag("player-asleep").fetchSemanticsNodes().isEmpty() }
+        ui.onNodeWithTag("player-play").assertIsFocused()
+    }
+
+    @Test
+    fun updateSettingsCheckDoesNotYankFocusToTopOfSettings() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val settingsRepo = TvSettingsRepository(MemoryDirectKeyValueStore())
+        var updateState by mutableStateOf<UpdateUiState>(UpdateUiState.Idle)
+        val release = GithubReleaseInfo(
+            tagName = "v9.9.9-test",
+            title = "Test Release",
+            notes = "",
+            assetName = "EchoMusic-TV.apk",
+            downloadUrl = "https://github.com/Ico945/EchoMusic-TV/releases/download/v9.9.9-test/app.apk",
+            assetSizeBytes = 3_200_000L,
+            expectedSha256 = null,
+            publishedAt = "2026-12-17T00:00:00Z",
+        )
+
+        ui.setContent {
+            LiquidGlassTheme {
+                AppShell(
+                    focus = remember { ShellFocus() },
+                    tab = TopDestination.HOME,
+                    destination = TopDestination.SETTINGS,
+                    onDestinationChange = {},
+                    nowPlaying = null,
+                    isPlaying = false,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    loginVisible = false,
+                    accountLabel = "登录",
+                    onAccountClick = {},
+                    onTogglePlay = {},
+                    onPrevious = {},
+                    onNext = {},
+                    onOpenPlayer = {},
+                ) {
+                    QualitySettings(
+                        settings = settingsRepo,
+                        updateState = updateState,
+                        onCheckUpdate = { updateState = UpdateUiState.Checking },
+                        onDownloadAndInstall = {},
+                        onCancelDownload = {},
+                        onInstallDownloaded = {},
+                        onOpenInstallPermission = {},
+                        onRefreshUpdatePermission = {},
+                        onApplyQualityToCurrent = {},
+                        onNotify = {},
+                    )
+                }
+            }
+        }
+
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("update-action-primary").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("update-action-primary").performSemanticsAction(SemanticsActions.RequestFocus)
+        ui.onNodeWithTag("update-action-primary").assertIsFocused()
+
+        // Idle -> Checking（确认点击“检查更新”）：焦点必须留在更新主按钮，不可被拉回顶部外观区
+        remote.pressDPadCenter()
+        ui.waitUntil(3_000) { ui.onAllNodesWithText("正在检查…").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("update-action-primary").assertIsFocused()
+        ui.onNodeWithTag("theme-DARK").assertIsNotFocused()
+
+        // Checking -> UpToDate -> Available（异步结果回来时同样不丢焦点）
+        ui.runOnIdle { updateState = UpdateUiState.UpToDate("0.5.0") }
+        ui.waitUntil(3_000) { ui.onAllNodesWithText("检查更新").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("update-action-primary").assertIsFocused()
+
+        ui.runOnIdle { updateState = UpdateUiState.Available(release) }
+        ui.waitUntil(3_000) { ui.onAllNodesWithText("下载并安装").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("update-action-primary").assertIsFocused()
+
+        // 切到次级按钮「重新检查」并点击，状态回到单一按钮 Checking 时焦点必须无缝转移回主按钮
+        remote.pressDPadRight()
+        ui.onNodeWithTag("update-action-secondary").assertIsFocused()
+        remote.pressDPadCenter()
+        ui.waitUntil(3_000) { ui.onAllNodesWithText("正在检查…").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("update-action-primary").assertIsFocused()
+        ui.onNodeWithTag("theme-DARK").assertIsNotFocused()
     }
 }

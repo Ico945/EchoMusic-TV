@@ -2,6 +2,7 @@ package com.kutv.music.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -346,7 +347,8 @@ private fun HomeGallery(
                 tune = tune,
                 first = daily.isEmpty() && lists.isEmpty() && albums.isEmpty() && newSongs.isEmpty(),
                 onPlayPrivateFm = onPlayPrivateFm,
-                firstHeroArt = "",
+                firstHeroArt = daily.firstOrNull()?.artworkUri?.ifBlank { null }
+                    ?: newSongs.firstOrNull()?.artworkUri.orEmpty(),
             )
         }
         if (!hasAnyContent) item {
@@ -367,7 +369,14 @@ private fun QuickCard(label: String, title: String, image: String, modifier: Mod
             Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AsyncArtwork(image, Modifier.size(54.dp).clip(RoundedCornerShape(TvRadius.SM)))
+            val quickThumbShape = RoundedCornerShape(TvRadius.SM)
+            AsyncArtwork(
+                image,
+                Modifier
+                    .size(50.dp)
+                    .border(1.dp, glass.hairline, quickThumbShape)
+                    .clip(quickThumbShape),
+            )
             Column(
                 Modifier.padding(start = TvSpace.SM, end = TvSpace.XS),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -481,7 +490,7 @@ private fun DiscoveryGallery(
                         size = FocusSize.CARD,
                         surfaceStyle = SurfaceStyle.QUIET,
                     ) {
-                        Column(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().border(1.dp, glass.hairline, glassShape)) {
                             Box(Modifier.fillMaxWidth().height(126.dp)) {
                                 AsyncArtwork(c.artworkUrl, Modifier.fillMaxSize()) { loaded, failed ->
                                     artFailed = !loaded && failed

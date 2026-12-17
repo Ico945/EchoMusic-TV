@@ -86,6 +86,7 @@ internal fun QueuePane(
                         } else confirm = true
                     },
                     modifier = Modifier.heightIn(min = 34.dp).testTag("queue-clear")
+                        .focusProperties { if (pending <= 1) left = listButton }
                         .onFocusChanged { if (!it.isFocused) confirm = false },
                     extraOverlayColor = if (confirm) glass.dangerSoft else glass.surfaceQuiet,
                 ) {

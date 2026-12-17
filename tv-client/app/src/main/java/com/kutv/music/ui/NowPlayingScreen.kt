@@ -203,11 +203,16 @@ internal fun NowPlayingScreen(
         }
         LaunchedEffect(hidden, queue, suspended) {
             if (!suspended && !queue) {
-                withFrameNanos { }
                 if (hidden) {
-                    sleep.requestFocus()
-                } else if (!runCatching { restoreTarget.requestFocus() }.getOrDefault(false)) {
-                    play.requestFocus()
+                    if (!runCatching { sleep.requestFocus() }.getOrDefault(false)) {
+                        withFrameNanos { }
+                        runCatching { sleep.requestFocus() }
+                    }
+                } else {
+                    withFrameNanos { }
+                    if (!runCatching { restoreTarget.requestFocus() }.getOrDefault(false)) {
+                        play.requestFocus()
+                    }
                 }
             }
         }
@@ -279,7 +284,7 @@ internal fun NowPlayingScreen(
                 }
             }
             fun Modifier.anchor(r: FocusRequester) =
-                focusRequester(r).onFocusChanged { if (it.isFocused) last = r }
+                focusRequester(r).onFocusChanged { if (it.isFocused && !hidden) last = r }
 
             var burnInStep by remember { mutableIntStateOf(0) }
             LaunchedEffect(hidden) {
@@ -326,7 +331,7 @@ internal fun NowPlayingScreen(
                 )
                 val opacity by animateFloatAsState(
                     targetValue = if (hidden) 0f else 1f,
-                    animationSpec = tween(220),
+                    animationSpec = tween(if (hidden) 130 else 220),
                     label = "player-controls",
                 )
 
@@ -383,7 +388,7 @@ internal fun NowPlayingScreen(
                         ) {
                             Text(
                                 text = track.displayTitle(),
-                                modifier = if (hidden) Modifier else Modifier.basicMarquee(iterations = 2),
+                                modifier = Modifier.basicMarquee(iterations = 2),
                                 color = glass.ink,
                                 fontSize = 25.sp,
                                 lineHeight = 31.sp,
@@ -422,7 +427,12 @@ internal fun NowPlayingScreen(
                                 }
                             }
                             Row(
-                                Modifier.graphicsLayer { alpha = opacity }.focusProperties { canFocus = !hidden },
+                                Modifier
+                                    .graphicsLayer {
+                                        alpha = opacity
+                                        translationY = -36.dp.toPx() * immersion
+                                    }
+                                    .focusProperties { canFocus = !hidden },
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(TvSpace.XS),
                             ) {
@@ -482,7 +492,10 @@ internal fun NowPlayingScreen(
                                         }
                                     },
                                     modifier = Modifier.heightIn(min = 30.dp).anchor(timerButton)
-                                        .focusProperties { down = slider },
+                                        .focusProperties {
+                                            down = slider
+                                            if (track.mvId.isNullOrBlank() || actions == null) right = rightTarget
+                                        },
                                     selected = sleepMinutes > 0,
                                     surfaceStyle = if (sleepMinutes > 0) SurfaceStyle.RAISED else SurfaceStyle.QUIET,
                                     shapeOverride = pillShape,
@@ -502,7 +515,10 @@ internal fun NowPlayingScreen(
                                             actions.mv(track)
                                         },
                                         modifier = Modifier.heightIn(min = 30.dp).anchor(buttons[4])
-                                            .focusProperties { down = slider },
+                                            .focusProperties {
+                                                down = slider
+                                                right = rightTarget
+                                            },
                                     ) {
                                         Icon(painterResource(R.drawable.ic_mv), "切换 MV",
                                             Modifier.padding(horizontal = TvSpace.SM).size(20.dp), tint = glass.ink)
@@ -530,6 +546,7 @@ internal fun NowPlayingScreen(
                             durationMs = player.durationMs,
                             isPlaying = player.isPlaying,
                             buffering = player.buffering,
+                            hidden = hidden,
                             toggle = toggle,
                             seekTo = seekTo,
                             onInteraction = { epoch++ },
@@ -553,7 +570,8 @@ internal fun NowPlayingScreen(
                             ActionIcon(
                                 label = "上一首",
                                 icon = R.drawable.ic_prev,
-                                modifier = Modifier.size(42.dp).anchor(buttons[0]),
+                                modifier = Modifier.size(42.dp).anchor(buttons[0])
+                                    .focusProperties { up = slider },
                                 surfaceStyle = SurfaceStyle.NONE,
                                 onClick = previous,
                             )
@@ -582,7 +600,10 @@ internal fun NowPlayingScreen(
                                 modifier = Modifier
                                     .size(42.dp)
                                     .anchor(buttons[1])
-                                    .focusProperties { right = rightTarget },
+                                    .focusProperties {
+                                        up = slider
+                                        right = rightTarget
+                                    },
                                 surfaceStyle = SurfaceStyle.NONE,
                                 onClick = next,
                             )
@@ -597,7 +618,8 @@ internal fun NowPlayingScreen(
                                 label = listOf("顺序播放", "单曲循环", "列表循环")
                                     .getOrElse(player.repeatMode) { "顺序播放" },
                                 icon = if (player.repeatMode == 1) R.drawable.ic_repeat_one else R.drawable.ic_repeat,
-                                modifier = Modifier.size(36.dp).anchor(buttons[2]),
+                                modifier = Modifier.size(36.dp).anchor(buttons[2])
+                                    .focusProperties { up = play },
                                 selected = player.repeatMode != 0,
                                 surfaceStyle = if (player.repeatMode != 0) SurfaceStyle.RAISED else SurfaceStyle.NONE,
                             ) {
@@ -630,7 +652,10 @@ internal fun NowPlayingScreen(
                                 label = if (liked) "取消收藏" else "收藏",
                                 icon = if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart,
                                 modifier = Modifier.size(36.dp).anchor(buttons[3])
-                                    .focusProperties { right = rightTarget },
+                                    .focusProperties {
+                                        up = play
+                                        right = rightTarget
+                                    },
                                 selected = liked,
                                 surfaceStyle = if (liked) SurfaceStyle.RAISED else SurfaceStyle.NONE,
                             ) {
@@ -656,7 +681,7 @@ internal fun NowPlayingScreen(
                         )
                     } else if (caption != null) {
                         CompositionLocalProvider(LocalAlbumAccent provides palette.first()) {
-                            ListeningStage(caption)
+                            ListeningStage(caption, isPlaying = player.isPlaying)
                         }
                     } else {
                         LyricPane(
@@ -665,6 +690,7 @@ internal fun NowPlayingScreen(
                             positionFlow = positionFlow,
                             modifier = Modifier.anchor(lyricFocusRequester),
                             leftTarget = play,
+                            hidden = hidden,
                             onSeekToLine = { targetMs ->
                                 seekTo(track.id, targetMs)
                                 showPlayerToast("已跳转到 ${clockTime(targetMs)}")
@@ -697,6 +723,7 @@ private fun SeekProgressBar(
     durationMs: Long,
     isPlaying: Boolean,
     buffering: Boolean,
+    hidden: Boolean = false,
     toggle: () -> Unit,
     seekTo: (String, Long) -> Unit,
     onInteraction: () -> Unit,
@@ -708,6 +735,9 @@ private fun SeekProgressBar(
         fallbackPositionMs
     }
     var seekFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(hidden) {
+        if (hidden) seekFocused = false
+    }
     var previewPosMs by remember(trackId) { mutableStateOf<Long?>(null) }
     var streak by remember(trackId) { mutableIntStateOf(0) }
     var lastStepAtMs by remember(trackId) { mutableLongStateOf(0L) }
@@ -734,7 +764,7 @@ private fun SeekProgressBar(
                 .fillMaxWidth()
                 .heightIn(min = 38.dp)
                 .onFocusChanged {
-                    seekFocused = it.isFocused
+                    seekFocused = !hidden && it.isFocused
                     if (!it.isFocused) lastDirection = 0
                 }
                 .testTag("player-seek")
@@ -777,7 +807,7 @@ private fun SeekProgressBar(
                 )
             }
         }
-        val showHint = seekFocused || buffering
+        val showHint = !hidden && (seekFocused || buffering)
         Text(
             text = when {
                 seekFocused && durationMs <= 0L -> "等待获取歌曲时长"
@@ -809,6 +839,7 @@ private fun LyricPane(
     positionFlow: StateFlow<Long>? = null,
     modifier: Modifier = Modifier,
     leftTarget: FocusRequester,
+    hidden: Boolean = false,
     onSeekToLine: (Long) -> Unit = {},
     onInteraction: () -> Unit = {},
 ) {
@@ -819,6 +850,13 @@ private fun LyricPane(
     var browsingFocused by remember { mutableStateOf(false) }
     var browsingIndex by remember(lines) { mutableStateOf<Int?>(null) }
     var browseIdleTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(hidden) {
+        if (hidden) {
+            browsingFocused = false
+            browsingIndex = null
+        }
+    }
 
     LaunchedEffect(browsingFocused, browseIdleTick) {
         if (browsingFocused && browsingIndex != null) {
@@ -832,14 +870,16 @@ private fun LyricPane(
             .fillMaxSize()
             .testTag("player-lyrics")
             .onFocusChanged {
-                browsingFocused = it.isFocused
-                if (!it.isFocused) {
+                val activeFocus = !hidden && it.isFocused
+                browsingFocused = activeFocus
+                if (!activeFocus) {
                     browsingIndex = null
                 } else if (lines.isNotEmpty() && browsingIndex == null) {
                     browsingIndex = active
                 }
             }
-            .focusable(enabled = lines.isNotEmpty())
+            .focusProperties { canFocus = !hidden }
+            .focusable(enabled = lines.isNotEmpty() && !hidden)
             .onPreviewKeyEvent { event ->
                 if (!browsingFocused || lines.isEmpty() || event.type != KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
@@ -905,20 +945,23 @@ private fun LyricPane(
                     val targetScale = when {
                         isBrowsedLine -> 1.02f
                         distance == 0 -> 1.0f
-                        distance == 1 -> 0.86f
-                        else -> 0.78f
+                        distance == 1 -> 0.88f
+                        distance == 2 -> 0.81f
+                        else -> 0.76f
                     }
                     val targetAlpha = if (glass.dark) {
                         when (distance) {
                             0 -> 1.0f
-                            1 -> 0.56f
-                            else -> 0.28f
+                            1 -> 0.58f
+                            2 -> 0.34f
+                            else -> 0.18f
                         }
                     } else {
                         when (distance) {
                             0 -> 1.0f
-                            1 -> 0.74f
-                            else -> 0.48f
+                            1 -> 0.76f
+                            2 -> 0.54f
+                            else -> 0.38f
                         }
                     }
                     val scale by animateFloatAsState(
@@ -931,10 +974,24 @@ private fun LyricPane(
                         animationSpec = tween(TvMotion.LyricMs, easing = FastOutSlowInEasing),
                         label = "lyric-alpha",
                     )
+                    val barAlpha by animateFloatAsState(
+                        targetValue = if (distance == 0) 1f else 0f,
+                        animationSpec = tween(TvMotion.LyricMs, easing = FastOutSlowInEasing),
+                        label = "lyric-bar",
+                    )
                     // 固定排版字号与行高，仅用 GPU graphicsLayer 驱动缩放与透明，杜绝换行重排掉帧
                     Box(Modifier.height(lineHeight).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                        if (distance == 0) {
-                            Spacer(Modifier.width(4.dp).height(26.dp).background(glass.accent, pillShape))
+                        if (barAlpha > 0.01f) {
+                            Spacer(
+                                Modifier
+                                    .width(4.dp)
+                                    .height(26.dp)
+                                    .graphicsLayer {
+                                        this.alpha = barAlpha
+                                        scaleY = 0.45f + 0.55f * barAlpha
+                                    }
+                                    .background(glass.accent, pillShape),
+                            )
                         }
                         Text(
                             text = line.text,
@@ -954,7 +1011,7 @@ private fun LyricPane(
                     }
                 }
             }
-            val browsedLine = if (browsingFocused) browsingIndex?.let(lines::getOrNull) else null
+            val browsedLine = if (!hidden && browsingFocused) browsingIndex?.let(lines::getOrNull) else null
             if (browsedLine != null) {
                 Box(
                     Modifier
@@ -965,7 +1022,7 @@ private fun LyricPane(
                         .padding(horizontal = TvSpace.MD, vertical = 6.dp),
                 ) {
                     Text(
-                        text = "${clockTime(browsedLine.startMs)} · 按确认键跳转",
+                        text = "${clockTime(browsedLine.startMs)} · 按确认键跳转 · ◀ 返回",
                         color = glass.accent,
                         fontSize = TvType.Body,
                         fontWeight = FontWeight.SemiBold,

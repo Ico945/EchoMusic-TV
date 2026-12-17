@@ -86,7 +86,10 @@ fun LoginPanel(
             usePlatformDefaultWidth = false,
         ),
     ) {
-        LaunchedEffect(projection?.state, error, account != null) { actionFocusRequester.requestFocus() }
+        LaunchedEffect(projection?.state, error, account != null) {
+            withFrameNanos { }
+            runCatching { actionFocusRequester.requestFocus() }
+        }
         Box(
             modifier = Modifier.fillMaxSize().background(glass.scrim),
             contentAlignment = Alignment.Center,
