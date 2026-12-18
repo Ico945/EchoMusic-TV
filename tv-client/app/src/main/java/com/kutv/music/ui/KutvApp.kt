@@ -363,6 +363,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                 clearPendingQueue = { model.command {
                     editQueue("clearPending", null).also { if (it) model.notifyUser("已清空待播歌曲") }
                 } },
+                onRetryLyrics = { facade?.retryLyrics() },
                 close = {
                     playerVisible = false
                     restoreDock = true

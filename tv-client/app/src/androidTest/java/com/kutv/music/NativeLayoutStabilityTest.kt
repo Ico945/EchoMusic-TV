@@ -28,6 +28,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import com.kutv.music.application.content.ShareProjection
+import com.kutv.music.application.playback.LyricsLoadStatus
 import com.kutv.music.application.playback.PlayerSnapshot
 import com.kutv.music.application.settings.TvSettingsRepository
 import com.kutv.music.core.model.AlbumDetail
@@ -1070,5 +1071,65 @@ class NativeLayoutStabilityTest {
         remote.pressDPadLeft()
         ui.onNodeWithTag("player-play").assertIsFocused()
         ui.onNodeWithText("按确认键跳转", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun nowPlayingLyricsFailedShowsRetryWithoutStealingInitialFocus() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val track = sampleTrack()
+        var retries = 0
+        var snapshot by mutableStateOf(
+            PlayerSnapshot(
+                currentTrack = track,
+                isPlaying = false,
+                positionMs = 0L,
+                durationMs = 220_000L,
+                queue = listOf(track),
+                queueIndex = 0,
+                lyrics = emptyList(),
+                lyricsStatus = LyricsLoadStatus.FAILED,
+            ),
+        )
+
+        ui.setContent {
+            LiquidGlassTheme {
+                CompositionLocalProvider(LocalSongActions provides SongActions(emptySet(), {}, {}, {})) {
+                    NowPlayingScreen(
+                        player = snapshot,
+                        track = track,
+                        seek = {},
+                        toggle = {},
+                        previous = {},
+                        next = {},
+                        mode = {},
+                        select = {},
+                        media = { false },
+                        suspended = false,
+                        onRetryLyrics = { retries++ },
+                        close = {},
+                    )
+                }
+            }
+        }
+
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-play").fetchSemanticsNodes().isNotEmpty() }
+        // 打开失败态播放页会先自动重试一次，且初始焦点必须保持在 player-play
+        ui.waitUntil(3_000) { retries == 1 }
+        ui.onNodeWithTag("player-play").assertIsFocused()
+        ui.onNodeWithText("歌词加载失败").assertExists()
+        ui.onNodeWithTag("player-lyrics-retry").assertIsNotFocused()
+
+        // 主动向右移动到「重试歌词」并按确认键，应触发重试且焦点平滑回到 player-play
+        remote.pressDPadRight()
+        remote.pressDPadRight()
+        ui.onNodeWithTag("player-lyrics-retry").assertIsFocused()
+        remote.pressDPadCenter()
+        ui.waitUntil(3_000) { retries == 2 }
+        ui.onNodeWithTag("player-play").assertIsFocused()
+
+        // 切换为 LOADING 态时显示「正在加载歌词…」，而非「暂无同步歌词」
+        ui.runOnIdle { snapshot = snapshot.copy(lyricsStatus = LyricsLoadStatus.LOADING) }
+        ui.onNodeWithText("正在加载歌词…").assertExists()
+        ui.onNodeWithText("暂无同步歌词").assertDoesNotExist()
     }
 }

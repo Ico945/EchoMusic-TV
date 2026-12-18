@@ -29,6 +29,7 @@ class PlaybackControllerFacade(
     private val audioEffects: () -> AudioEffectController? = AudioEffectRuntime::current,
     private val errorStore: PlaybackErrorStore = PlaybackErrorStore(MonotonicErrorIdentity()),
     private val queueHash: (String) -> String? = { null },
+    private val onLyricsFailure: (String) -> Unit = {},
 ) : AutoCloseable {
     private val initialPlayerSnapshot = player.snapshot
     private val initialErrorState = errorStore.state.value
@@ -295,26 +296,82 @@ class PlaybackControllerFacade(
         mutableState.update { current ->
             snapshot.toPlayerSnapshot(
                 lyrics = if (nextTrackId == previousTrackId) current.lyrics else emptyList(),
+                lyricsStatus = if (nextTrackId == previousTrackId) current.lyricsStatus else LyricsLoadStatus.IDLE,
                 error = current.error,
                 errorRevision = current.errorRevision,
             )
         }
-        if (nextTrackId != previousTrackId && nextTrackId != null) loadLyrics(nextTrackId)
+        if (nextTrackId != previousTrackId && nextTrackId != null) loadLyrics(nextTrackId, immediateLoading = false)
     }
 
-    private fun loadLyrics(trackId: String) {
+    fun retryLyrics() {
+        if (closed) return
+        val trackId = state.value.currentTrack?.id ?: return
+        loadLyrics(trackId, immediateLoading = true)
+    }
+
+    private fun loadLyrics(trackId: String, immediateLoading: Boolean = false) {
         lyricsJob?.cancel()
         val generation = ++lyricsGeneration
+        if (immediateLoading) {
+            mutableState.update { current ->
+                if (current.currentTrack?.id == trackId) {
+                    current.copy(lyricsStatus = LyricsLoadStatus.LOADING)
+                } else {
+                    current
+                }
+            }
+        }
         lyricsJob = scope.launch {
-            val lines = try {
-                lyricsRepository.lyrics(trackId)
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                emptyList()
+            val loadingIndicator = if (immediateLoading) null else launch {
+                delay(LYRICS_LOADING_INDICATOR_DELAY_MS)
+                if (!closed && lyricsGeneration == generation && state.value.currentTrack?.id == trackId) {
+                    mutableState.update { current ->
+                        if (current.lyrics.isEmpty() && current.lyricsStatus == LyricsLoadStatus.IDLE) {
+                            current.copy(lyricsStatus = LyricsLoadStatus.LOADING)
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+            var lastFailure: Exception? = null
+            var resolvedLines: List<com.kutv.music.core.model.TimedLyricLine>? = null
+            try {
+                for (attempt in 0..LYRICS_RETRY_COUNT) {
+                    try {
+                        resolvedLines = lyricsRepository.lyrics(trackId)
+                        lastFailure = null
+                        break
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (failure: Exception) {
+                        lastFailure = failure
+                        if (attempt < LYRICS_RETRY_COUNT) {
+                            delay(LYRICS_RETRY_DELAY_MS)
+                        }
+                    }
+                }
+            } finally {
+                loadingIndicator?.cancel()
             }
             if (!closed && lyricsGeneration == generation && state.value.currentTrack?.id == trackId) {
-                mutableState.update { current -> current.copy(lyrics = lines) }
+                if (resolvedLines != null) {
+                    mutableState.update { current ->
+                        if (resolvedLines.isEmpty() && current.lyrics.isEmpty() &&
+                            current.lyricsStatus == LyricsLoadStatus.IDLE
+                        ) {
+                            current
+                        } else {
+                            current.copy(lyrics = resolvedLines, lyricsStatus = LyricsLoadStatus.READY)
+                        }
+                    }
+                } else {
+                    onLyricsFailure(lastFailure?.javaClass?.simpleName ?: "Unknown")
+                    mutableState.update { current ->
+                        current.copy(lyrics = emptyList(), lyricsStatus = LyricsLoadStatus.FAILED)
+                    }
+                }
             }
         }
     }
@@ -355,6 +412,7 @@ class PlaybackControllerFacade(
 
     private fun PlayerPortSnapshot.toPlayerSnapshot(
         lyrics: List<com.kutv.music.core.model.TimedLyricLine> = emptyList(),
+        lyricsStatus: LyricsLoadStatus = LyricsLoadStatus.IDLE,
         error: PlayerCommandError? = null,
         errorRevision: Long = 0L,
     ) = PlayerSnapshot(
@@ -367,6 +425,7 @@ class PlaybackControllerFacade(
         repeatMode = repeatMode,
         quality = quality,
         lyrics = lyrics,
+        lyricsStatus = lyricsStatus,
         error = error,
         errorRevision = errorRevision,
         buffering = buffering,
@@ -378,6 +437,9 @@ class PlaybackControllerFacade(
     )
 
     private companion object {
+        const val LYRICS_LOADING_INDICATOR_DELAY_MS = 150L
+        const val LYRICS_RETRY_COUNT = 1
+        const val LYRICS_RETRY_DELAY_MS = 350L
         val SOUND_EFFECT_PRESETS = setOf("off", "bass", "vocal", "live")
     }
 }

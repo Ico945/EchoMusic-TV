@@ -375,6 +375,81 @@ class PlaybackControllerFacadeTest {
         facade.close()
     }
 
+    @Test
+    fun `transient lyrics failure retries once and resolves READY`() = runBlocking {
+        val player = FakePlayerPort()
+        var attempts = 0
+        val lyrics = object : LyricsRepository {
+            override suspend fun lyrics(trackId: String): List<TimedLyricLine> {
+                attempts++
+                if (attempts == 1) throw java.io.IOException("transient")
+                return listOf(TimedLyricLine(0, 1000, "retried line"))
+            }
+        }
+        val failures = mutableListOf<String>()
+        val facade = PlaybackControllerFacade(
+            player,
+            FakeQueueCommands(),
+            lyrics,
+            this,
+            onLyricsFailure = { failures += it },
+        )
+
+        player.emitTrack("t1", "Retry Song", 120_000)
+        var ready = false
+        repeat(100) {
+            if (facade.state.value.lyricsStatus == LyricsLoadStatus.READY) {
+                ready = true
+                return@repeat
+            }
+            delay(20)
+        }
+        assertTrue(ready)
+        assertEquals(2, attempts)
+        assertEquals(listOf("retried line"), facade.state.value.lyrics.map(TimedLyricLine::text))
+        assertTrue(failures.isEmpty())
+        facade.close()
+    }
+
+    @Test
+    fun `persistent lyrics failure exposes FAILED status and manual retryLyrics recovers`() = runBlocking {
+        val player = FakePlayerPort()
+        var shouldFail = true
+        val failures = mutableListOf<String>()
+        val lyrics = object : LyricsRepository {
+            override suspend fun lyrics(trackId: String): List<TimedLyricLine> {
+                if (shouldFail) throw IllegalStateException("lyrics down")
+                return listOf(TimedLyricLine(0, 1000, "back online"))
+            }
+        }
+        val facade = PlaybackControllerFacade(
+            player,
+            FakeQueueCommands(),
+            lyrics,
+            this,
+            onLyricsFailure = { failures += it },
+        )
+
+        player.emitTrack("t1", "Fail Song", 120_000)
+        var failed = false
+        repeat(100) {
+            if (facade.state.value.lyricsStatus == LyricsLoadStatus.FAILED) {
+                failed = true
+                return@repeat
+            }
+            delay(20)
+        }
+        assertTrue(failed)
+        assertEquals(listOf("IllegalStateException"), failures)
+        assertTrue(facade.state.value.lyrics.isEmpty())
+
+        shouldFail = false
+        facade.retryLyrics()
+        awaitCondition { facade.state.value.lyricsStatus == LyricsLoadStatus.READY }
+        assertEquals(listOf("back online"), facade.state.value.lyrics.map(TimedLyricLine::text))
+        facade.close()
+    }
+
     private suspend fun awaitCondition(condition: () -> Boolean) {
         repeat(100) {
             if (condition()) return

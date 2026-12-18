@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.kutv.music.R
+import com.kutv.music.application.playback.LyricsLoadStatus
 import com.kutv.music.application.playback.PlayerSnapshot
 import com.kutv.music.core.model.*
 import com.kutv.music.player.MusicSleepTimerRuntime
@@ -126,6 +127,7 @@ internal fun NowPlayingScreen(
     shuffleQueue: () -> Unit = {},
     removeQueueItem: (Track) -> Unit = {},
     clearPendingQueue: () -> Unit = {},
+    onRetryLyrics: () -> Unit = {},
 ) {
     val actions = LocalSongActions.current
     var hidden by remember { mutableStateOf(false) }
@@ -143,8 +145,23 @@ internal fun NowPlayingScreen(
     var swallowed by remember { mutableIntStateOf(-1) }
     var lyricBrowsingEnabled by remember { mutableStateOf(false) }
     val lyricFocusRequester = remember { FocusRequester() }
+    val lyricRetryFocus = remember { FocusRequester() }
     val caption = remember(player.lyrics) { instrumentalCaption(player.lyrics) }
+    val lyricsLoading = player.lyrics.isEmpty() && player.lyricsStatus == LyricsLoadStatus.LOADING
+    val lyricsFailed = player.lyrics.isEmpty() && player.lyricsStatus == LyricsLoadStatus.FAILED
+    val stageCaption = when {
+        lyricsLoading -> "正在加载歌词…"
+        lyricsFailed -> "歌词加载失败"
+        else -> caption
+    }
     val canBrowseLyrics = !hidden && !queue && !suspended && caption == null && player.lyrics.isNotEmpty()
+    var autoRetriedTrackId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(track.id) {
+        if (player.lyricsStatus == LyricsLoadStatus.FAILED && autoRetriedTrackId != track.id) {
+            autoRetriedTrackId = track.id
+            onRetryLyrics()
+        }
+    }
 
     // 全屏 Dialog 内的独立轻提示状态（递增 id 防竞态），并合并外部透传提示
     var localToast by remember { mutableStateOf<ToastNotice?>(null) }
@@ -330,10 +347,20 @@ internal fun NowPlayingScreen(
             fun Modifier.routeRightToLyrics(): Modifier =
                 this.focusProperties { right = if (queue) FocusRequester.Default else FocusRequester.Cancel }
                     .onPreviewKeyEvent { event ->
-                        if (canBrowseLyrics && event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
-                            epoch++
-                            lyricBrowsingEnabled = true
-                            true
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
+                            when {
+                                canBrowseLyrics -> {
+                                    epoch++
+                                    lyricBrowsingEnabled = true
+                                    true
+                                }
+                                lyricsFailed && !hidden && !queue && !suspended -> {
+                                    epoch++
+                                    runCatching { lyricRetryFocus.requestFocus() }
+                                    true
+                                }
+                                else -> false
+                            }
                         } else {
                             false
                         }
@@ -471,6 +498,9 @@ internal fun NowPlayingScreen(
                             val qualityScope = rememberCoroutineScope()
                             var qualityRequestSeq by remember(track.id) { mutableIntStateOf(0) }
                             var deadline by remember { mutableLongStateOf(MusicSleepTimerRuntime.timer?.endsAt ?: 0L) }
+                            LaunchedEffect(track.id) {
+                                deadline = MusicSleepTimerRuntime.timer?.endsAt ?: 0L
+                            }
                             val sleepMinutes by produceState(0, deadline) {
                                 while (true) {
                                     val remaining = deadline - System.currentTimeMillis()
@@ -754,9 +784,16 @@ internal fun NowPlayingScreen(
                             remove = removeQueueItem,
                             clearPending = clearPendingQueue,
                         )
-                    } else if (caption != null) {
+                    } else if (stageCaption != null) {
                         CompositionLocalProvider(LocalAlbumAccent provides palette.first()) {
-                            ListeningStage(caption, isPlaying = player.isPlaying)
+                            ListeningStage(
+                                caption = stageCaption,
+                                isPlaying = player.isPlaying,
+                                onRetryLyrics = if (lyricsFailed) onRetryLyrics else null,
+                                retryFocusRequester = lyricRetryFocus,
+                                leftTarget = play,
+                                controlsHidden = hidden,
+                            )
                         }
                     } else {
                         LyricPane(

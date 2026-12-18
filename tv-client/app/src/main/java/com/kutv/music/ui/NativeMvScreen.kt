@@ -79,6 +79,7 @@ internal fun NativeMvScreen(
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
     var standardDefinition by remember { mutableStateOf(false) }
+    var openWithSd by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     var controls by remember { mutableStateOf(true) }
     var touch by remember { mutableIntStateOf(0) }
@@ -106,6 +107,8 @@ internal fun NativeMvScreen(
         android.util.Log.w("EchoNativeMv", "Video unavailable ($code)")
         if (!firstFrame && !standardDefinition && code in setOf("MV_RESOLVE_FAILED", "MV_PLAYBACK_FAILED")) {
             standardDefinition = true
+            openWithSd = true
+            attempt++
             showMvToast("高清暂不可用，已尝试标清源")
         } else {
             failed = true
@@ -151,14 +154,15 @@ internal fun NativeMvScreen(
         onDispose { player.removeListener(listener); controller.destroy() }
     }
 
-    LaunchedEffect(track.mvId, attempt, standardDefinition) {
+    LaunchedEffect(track.mvId, attempt) {
         failed = false
+        val targetQuality = if (openWithSd) "sd" else "hd"
         withContext(Dispatchers.Main.immediate) {
-            if (standardDefinition) {
+            if (openWithSd) {
                 controller.close()
                 delay(500)
             }
-            val result = controller.open(requireNotNull(track.mvId), if (standardDefinition) "sd" else "hd")
+            val result = controller.open(requireNotNull(track.mvId), targetQuality)
             if (result.optBoolean("accepted")) claimed = true
             else streamFailure(result.optString("errorCode"))
         }
@@ -258,6 +262,14 @@ internal fun NativeMvScreen(
                             }
                             true
                         }
+                        RemoteKey.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            if (n.action == RemoteKey.ACTION_DOWN && firstFrame) seekRelative(15_000L)
+                            true
+                        }
+                        RemoteKey.KEYCODE_MEDIA_REWIND -> {
+                            if (n.action == RemoteKey.ACTION_DOWN && firstFrame) seekRelative(-15_000L)
+                            true
+                        }
                         else -> false
                     }
                 },
@@ -309,7 +321,11 @@ internal fun NativeMvScreen(
                         )
                         if (failed) {
                             GlassButton(
-                                onClick = { standardDefinition = false; attempt++ },
+                                onClick = {
+                                    standardDefinition = false
+                                    openWithSd = false
+                                    attempt++
+                                },
                                 modifier = Modifier.focusRequester(retryFocus),
                                 emphasis = ButtonEmphasis.PRIMARY,
                             ) {

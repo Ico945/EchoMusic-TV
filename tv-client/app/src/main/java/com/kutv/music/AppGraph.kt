@@ -99,6 +99,9 @@ object AppGraph {
             val source = queue.queue.getOrNull(queue.currentIndex)?.takeIf { it.id == id }?.source ?: directApi.track(id)?.source
             (source as? com.kutv.music.core.model.PlaybackSource.Kugou)?.hash
         },
+        onLyricsFailure = { reason ->
+            android.util.Log.w("KU·TV", "lyrics_load_failed:$reason")
+        },
     )
 
     fun initialize(context: Context) {
@@ -127,6 +130,22 @@ object AppGraph {
                 protectedTrackIds = {
                     com.kutv.music.player.PlaybackQueueRuntime.currentSnapshot().queue
                         .mapTo(HashSet()) { it.id }
+                },
+                fallbackTrackLookup = { id ->
+                    com.kutv.music.player.PlaybackQueueRuntime.currentSnapshot().queue
+                        .firstOrNull { it.id == id }
+                        ?.let { item ->
+                            com.kutv.music.core.model.Track(
+                                id = item.id,
+                                title = item.title,
+                                artists = item.artists,
+                                album = item.album,
+                                artworkUri = item.artworkUrl,
+                                durationMs = item.durationMs,
+                                qualities = item.qualities,
+                                source = item.source,
+                            )
+                        }
                 },
             )
             musicRepository = KugouDirectMusicRepository(

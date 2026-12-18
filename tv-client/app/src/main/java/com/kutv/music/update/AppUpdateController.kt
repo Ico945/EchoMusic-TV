@@ -56,7 +56,9 @@ class AppUpdateController(
     private var downloadJob: Job? = null
 
     init {
-        cleanupObsoleteApks()
+        scope.launch(Dispatchers.IO) {
+            cleanupObsoleteApks()
+        }
     }
 
     fun checkForUpdates(silent: Boolean, onNotify: (String) -> Unit) {

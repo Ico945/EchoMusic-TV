@@ -55,6 +55,7 @@ class KugouDirectApi(
     private val sessionManager: KugouSessionManager? = null,
     private val protectedTrackIds: () -> Set<String> = { emptySet() },
     private val maxBindings: Int = MAX_TRACK_BINDINGS,
+    private val fallbackTrackLookup: (String) -> Track? = { null },
 ) : KugouContentGateway, KugouPlaybackGateway {
     init {
         require(homeShelfTimeoutMs in 1..8_000L)
@@ -215,8 +216,73 @@ class KugouDirectApi(
     }
 
     override suspend fun lyrics(trackId: String): List<TimedLyricLine> {
-        val source = track(trackId)?.source as? com.kutv.music.core.model.PlaybackSource.Kugou
+        val resolvedTrack = resolveTrackForLyrics(trackId) ?: return emptyList()
+        val source = resolvedTrack.source as? com.kutv.music.core.model.PlaybackSource.Kugou
             ?: return emptyList()
+        val hashCandidates = if (source.hash.isNotBlank()) {
+            searchLyricCandidates(hash = source.hash.trim(), keyword = "", durationMs = 0L)
+        } else {
+            emptyList()
+        }
+        val candidates = if (hashCandidates.isNotEmpty()) {
+            hashCandidates
+        } else {
+            val title = resolvedTrack.title.trim().takeIf { it.isNotBlank() && it != "未命名歌曲" }.orEmpty()
+            val artist = resolvedTrack.artists.firstOrNull { it.isNotBlank() && it != "未知歌手" }?.trim().orEmpty()
+            val keyword = listOf(artist, title).filter(String::isNotBlank).joinToString(" - ")
+            if (keyword.isBlank()) {
+                emptyList()
+            } else {
+                searchLyricCandidates(hash = "", keyword = keyword, durationMs = resolvedTrack.durationMs)
+            }
+        }
+        if (candidates.isEmpty()) return emptyList()
+
+        val preferredLyricId = source.lyricId?.trim()?.takeIf { it.isNotBlank() && it != "0" }
+        val ordered = if (preferredLyricId == null) {
+            candidates
+        } else {
+            candidates.sortedBy { item -> if (item.optString("id") == preferredLyricId) 0 else 1 }
+        }
+        var lastDownloadFailure: Exception? = null
+        val tried = mutableSetOf<Pair<String, String>>()
+        for (candidate in ordered) {
+            val id = candidate.optString("id").trim()
+            val accessKey = candidate.optString("accesskey").trim()
+            if (id.isBlank() || accessKey.isBlank() || !tried.add(id to accessKey)) continue
+            if (tried.size > MAX_LYRIC_CANDIDATE_ATTEMPTS) break
+            val parsed = try {
+                downloadAndParseLyrics(id, accessKey)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                lastDownloadFailure = failure
+                emptyList()
+            }
+            if (parsed.isNotEmpty()) return parsed
+        }
+        lastDownloadFailure?.let { throw it }
+        return emptyList()
+    }
+
+    private fun resolveTrackForLyrics(trackId: String): Track? {
+        val bound = track(trackId)
+        val boundHash = (bound?.source as? com.kutv.music.core.model.PlaybackSource.Kugou)?.hash
+        if (bound != null && !boundHash.isNullOrBlank()) return bound
+        val fallback = fallbackTrackLookup(trackId)
+        val fallbackHash = (fallback?.source as? com.kutv.music.core.model.PlaybackSource.Kugou)?.hash
+        return when {
+            fallback != null && !fallbackHash.isNullOrBlank() -> fallback
+            bound != null -> bound
+            else -> fallback
+        }
+    }
+
+    private suspend fun searchLyricCandidates(
+        hash: String,
+        keyword: String,
+        durationMs: Long,
+    ): List<JSONObject> {
         val search = executor.execute(
             KugouRequest.get(
                 baseUrl = "https://lyrics.kugou.com",
@@ -227,9 +293,9 @@ class KugouDirectApi(
                     // standard client pair; keep the lite identity used by QR.
                     "appid" to KugouSigner.APP_ID,
                     "clientver" to KugouSigner.CLIENT_VERSION,
-                    "duration" to 0,
-                    "hash" to source.hash,
-                    "keyword" to "",
+                    "duration" to durationMs.coerceAtLeast(0L),
+                    "hash" to hash,
+                    "keyword" to keyword,
                     "lrctxt" to 1,
                     "man" to "no",
                 ),
@@ -243,15 +309,16 @@ class KugouDirectApi(
         val candidates = searchData.optJSONArray("candidates")
             ?: searchData.optJSONArray("info")
             ?: return emptyList()
-        val candidate = buildList {
-            repeat(candidates.length()) { index -> candidates.optJSONObject(index)?.let(::add) }
-        }.firstOrNull { item ->
-            val id = item.optString("id")
-            source.lyricId == null || id == source.lyricId
-        } ?: return emptyList()
-        val id = candidate.optString("id")
-        val accessKey = candidate.optString("accesskey")
-        if (id.isBlank() || accessKey.isBlank()) return emptyList()
+        return buildList {
+            repeat(candidates.length()) { index ->
+                candidates.optJSONObject(index)?.takeIf { item ->
+                    item.optString("id").isNotBlank() && item.optString("accesskey").isNotBlank()
+                }?.let(::add)
+            }
+        }
+    }
+
+    private suspend fun downloadAndParseLyrics(id: String, accessKey: String): List<TimedLyricLine> {
         val download = executor.execute(
             KugouRequest.get(
                 baseUrl = "https://lyrics.kugou.com",
@@ -272,7 +339,7 @@ class KugouDirectApi(
         val text = if (data.optInt("contenttype", 1) == 0) {
             KugouLyrics.decodeKrcBase64(content)
         } else {
-            runCatching { Base64.getDecoder().decode(content).toString(Charsets.UTF_8) }.getOrDefault("")
+            runCatching { Base64.getMimeDecoder().decode(content).toString(Charsets.UTF_8) }.getOrDefault("")
         }
         return KugouLyrics.parseTimed(text)
     }
@@ -411,12 +478,35 @@ class KugouDirectApi(
         synchronized(bindings) {
             items.forEach { incoming ->
                 val existing = bindings[incoming.id]
-                bindings[incoming.id] = if (existing == null) incoming else incoming.copy(
-                    album = incoming.album.ifBlank { existing.album },
-                    artworkUri = incoming.artworkUri.ifBlank { existing.artworkUri },
-                    durationMs = if (incoming.durationMs > 0L) incoming.durationMs else existing.durationMs,
-                    mvId = incoming.mvId ?: existing.mvId,
-                )
+                bindings[incoming.id] = if (existing == null) incoming else {
+                    val incSource = incoming.source
+                    val oldSource = existing.source
+                    val mergedSource = if (
+                        incSource is com.kutv.music.core.model.PlaybackSource.Kugou &&
+                        oldSource is com.kutv.music.core.model.PlaybackSource.Kugou
+                    ) {
+                        incSource.copy(
+                            hash = incSource.hash.ifBlank { oldSource.hash },
+                            albumId = incSource.albumId?.takeIf(String::isNotBlank) ?: oldSource.albumId,
+                            lyricId = incSource.lyricId?.takeIf { it.isNotBlank() && it != "0" } ?: oldSource.lyricId,
+                        )
+                    } else {
+                        incSource
+                    }
+                    val mergedQualities = if (incoming.qualities.size >= existing.qualities.size) {
+                        incoming.qualities
+                    } else {
+                        existing.qualities
+                    }
+                    incoming.copy(
+                        album = incoming.album.ifBlank { existing.album },
+                        artworkUri = incoming.artworkUri.ifBlank { existing.artworkUri },
+                        durationMs = if (incoming.durationMs > 0L) incoming.durationMs else existing.durationMs,
+                        qualities = mergedQualities,
+                        source = mergedSource,
+                        mvId = incoming.mvId ?: existing.mvId,
+                    )
+                }
             }
             if (bindings.size > maxBindings) {
                 val iterator = bindings.entries.iterator()
@@ -457,6 +547,7 @@ class KugouDirectApi(
 
     private companion object {
         const val MAX_TRACK_BINDINGS = 3000
+        const val MAX_LYRIC_CANDIDATE_ATTEMPTS = 3
         const val GATEWAY = "https://gateway.kugou.com"
         // Echo's upstream high means Hi-Res; the frozen TV contract uses hires.
         fun normalizePlaybackQuality(value: String) = if (value == "high") "hires" else value

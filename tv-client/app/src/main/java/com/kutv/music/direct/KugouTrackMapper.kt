@@ -60,8 +60,12 @@ object KugouTrackMapper {
             .orEmpty()
             .replace("{size}", "400")
             .let { if (it.startsWith("http://")) "https://${it.removePrefix("http://")}" else it }
-        val lyricId = firstString(raw, "lyric_id", "lyrics_id", "ksc_id")
-            ?: audio?.let { firstString(it, "lyric_id", "lyrics_id", "ksc_id") }
+        val lyricId = (firstString(raw, "lyric_id", "lyrics_id", "ksc_id")
+            ?: audio?.let { firstString(it, "lyric_id", "lyrics_id", "ksc_id") })
+            ?.trim()
+            ?.takeIf { value ->
+                value.isNotBlank() && (!value.matches(Regex("^-?[0-9]+$")) || value.toBigInteger().signum() > 0)
+            }
         val mvId = sequenceOf(raw, audio, base).filterNotNull().flatMap { source ->
             sequenceOf("mv_id", "video_id").mapNotNull { firstString(source, it)?.trim()?.removePrefix("mv:") }
         }

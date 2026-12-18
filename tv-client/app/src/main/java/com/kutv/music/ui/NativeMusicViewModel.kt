@@ -346,10 +346,10 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             try {
                 auth.logout()
-                AppGraph.directApi.clearBindings()
                 try {
                     PlaybackQueueRuntime.clear()?.await()
                 } finally {
+                    AppGraph.directApi.clearBindings()
                     withContext(NonCancellable + Dispatchers.IO) { AppGraph.playbackResumeStore.clear() }
                 }
             } catch (e: CancellationException) {
@@ -455,7 +455,30 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
                 if (favoriteOwner != user) return@launch
                 if (!loaded) { notifyUser("收藏同步失败，请重试"); return@launch }
                 val add = key.second !in liked.value.orEmpty()
-                AppGraph.directApi.rememberTracks(listOf(track))
+                val sourceHash = (track.source as? PlaybackSource.Kugou)?.hash
+                val bindingCandidate = if (track.source is PlaybackSource.Kugou && sourceHash.isNullOrBlank()) {
+                    boundTrack(track.id) ?: PlaybackQueueRuntime.currentSnapshot().queue
+                        .firstOrNull { it.id == track.id }
+                        ?.let { item ->
+                            Track(
+                                id = item.id,
+                                title = item.title,
+                                artists = item.artists,
+                                album = item.album,
+                                artworkUri = item.artworkUrl,
+                                durationMs = item.durationMs,
+                                qualities = item.qualities,
+                                source = item.source,
+                            )
+                        }
+                } else {
+                    track
+                }
+                if (bindingCandidate != null &&
+                    (bindingCandidate.source !is PlaybackSource.Kugou || bindingCandidate.source.hash.isNotBlank())
+                ) {
+                    AppGraph.directApi.rememberTracks(listOf(bindingCandidate))
+                }
                 content.favoriteWithRequestId(java.util.UUID.randomUUID().toString(),
                     MutationTarget(ContentKind.SONG, track.id), add).fold({
                     if (favoriteOwner == user) {

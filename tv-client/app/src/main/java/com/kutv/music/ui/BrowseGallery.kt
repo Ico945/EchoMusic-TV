@@ -421,33 +421,37 @@ private fun DiscoveryGallery(
     }
     var category by rememberSaveable { mutableStateOf<Int?>(null) }
     var categoryAttempt by remember { mutableIntStateOf(0) }
-    var categoryFailed by remember { mutableStateOf(false) }
+    var failedCategoryId by remember { mutableStateOf<Int?>(null) }
     val localCache = remember { mutableMapOf<Int, List<ContentCard>>() }
+    LaunchedEffect(category) {
+        if (category == null) failedCategoryId = null
+    }
     val filtered = key(category, lists, categoryAttempt) {
         val selected = category
         if (selected == null) {
-            categoryFailed = false
             lists
         } else produceState<List<ContentCard>?>(localCache[selected] ?: cachedCategoryPlaylists(selected), selected, categoryAttempt) {
             if (value == null) {
-                categoryFailed = false
+                if (failedCategoryId == selected) failedCategoryId = null
                 val result = withContext(Dispatchers.IO) { repo.categoryPlaylists(selected) }
                 result.fold(
                     onSuccess = { loaded ->
                         value = loaded
+                        if (failedCategoryId == selected) failedCategoryId = null
                         if (loaded.isNotEmpty()) {
                             localCache[selected] = loaded
                             onCategoryPlaylistsLoaded(selected, loaded)
                         }
                     },
                     onFailure = {
-                        categoryFailed = true
+                        failedCategoryId = selected
                         value = emptyList()
                     },
                 )
             }
         }.value
     }
+    val categoryFailed = category != null && failedCategoryId == category
     var stablePlaylists by remember { mutableStateOf(lists) }
     LaunchedEffect(category, filtered, lists) {
         when {

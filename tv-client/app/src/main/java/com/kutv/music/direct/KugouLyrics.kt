@@ -13,9 +13,15 @@ object KugouLyrics {
 
     fun parseTimed(text: String): List<TimedLyricLine> {
         val parsed = mutableListOf<TimedLyricLine>()
-        text.lineSequence().forEach { rawLine ->
+        text.removePrefix("\uFEFF").lineSequence().forEach { rawLine ->
             val tags = Regex("\\[([^]]*)]").findAll(rawLine).map { it.groupValues[1].trim() }.toList()
-            val content = rawLine.replace(Regex("\\[[^]]*]"), "").trim()
+            val hasKrcTag = tags.any { it.matches(Regex("^\\d+\\s*,\\s*\\d+$")) }
+            val content = rawLine
+                .replace(Regex("\\[[^]]*]"), "")
+                .let { cleaned ->
+                    if (hasKrcTag) cleaned.replace(Regex("<\\d+,\\d+,\\d+>"), "") else cleaned
+                }
+                .trim()
             if (content.isBlank()) return@forEach
             tags.forEach { tag ->
                 val krc = Regex("^(\\d+)\\s*,\\s*(\\d+)$").matchEntire(tag)
@@ -43,7 +49,7 @@ object KugouLyrics {
     }
 
     fun decodeKrcBase64(content: String): String {
-        val bytes = runCatching { Base64.getDecoder().decode(content) }.getOrElse { return "" }
+        val bytes = runCatching { Base64.getMimeDecoder().decode(content) }.getOrElse { return "" }
         if (bytes.size <= 4) return ""
         val payload = ByteArray(bytes.size - 4) { index ->
             (bytes[index + 4].toInt() xor xorKey[index % xorKey.size].toInt()).toByte()

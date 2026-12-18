@@ -11,6 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -23,7 +26,14 @@ import com.kutv.music.ui.theme.*
 
 /** A quiet wave illustration for recordings without timed lyrics. */
 @Composable
-internal fun ListeningStage(caption: String, isPlaying: Boolean = false) {
+internal fun ListeningStage(
+    caption: String,
+    isPlaying: Boolean = false,
+    onRetryLyrics: (() -> Unit)? = null,
+    retryFocusRequester: FocusRequester? = null,
+    leftTarget: FocusRequester? = null,
+    controlsHidden: Boolean = false,
+) {
     val colors = glass
     val hue = lerp(LocalAlbumAccent.current, colors.ink, 0.46f)
     val breath = if (isPlaying) {
@@ -68,5 +78,27 @@ internal fun ListeningStage(caption: String, isPlaying: Boolean = false) {
             caption, fontSize = TvType.SectionTitle, lineHeight = TvType.SectionTitleLine,
             fontWeight = FontWeight.Medium, color = colors.secondary, maxLines = 1,
         )
+        if (onRetryLyrics != null && !controlsHidden) {
+            Spacer(Modifier.height(TvSpace.MD))
+            GlassButton(
+                onClick = {
+                    leftTarget?.let { runCatching { it.requestFocus() } }
+                    onRetryLyrics()
+                },
+                modifier = Modifier
+                    .then(if (retryFocusRequester != null) Modifier.focusRequester(retryFocusRequester) else Modifier)
+                    .focusProperties {
+                        canFocus = !controlsHidden
+                        up = FocusRequester.Cancel
+                        down = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                        if (leftTarget != null) left = leftTarget
+                    }
+                    .testTag("player-lyrics-retry"),
+                emphasis = ButtonEmphasis.SECONDARY,
+            ) {
+                Text("重试歌词", fontSize = TvType.Title, fontWeight = FontWeight.Medium)
+            }
+        }
     }
 }
