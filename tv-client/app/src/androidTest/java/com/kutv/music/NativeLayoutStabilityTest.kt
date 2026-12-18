@@ -7,9 +7,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -57,6 +64,7 @@ import com.kutv.music.ui.QualitySettings
 import com.kutv.music.ui.RepositorySearchScreen
 import com.kutv.music.ui.ShellFocus
 import com.kutv.music.ui.SongActions
+import com.kutv.music.ui.SongList
 import com.kutv.music.ui.TopDestination
 import com.kutv.music.ui.classifyImmersiveKey
 import com.kutv.music.ui.theme.LiquidGlassTheme
@@ -868,5 +876,199 @@ class NativeLayoutStabilityTest {
         ui.waitUntil(3_000) { ui.onAllNodesWithText("正在检查…").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("update-action-primary").assertIsFocused()
         ui.onNodeWithTag("theme-DARK").assertIsNotFocused()
+    }
+
+    @Test
+    fun nowPlayingNeverFlashesLyricJumpHintAcrossEntryQueueWakeAndSuspend() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val track1 = sampleTrack("s1", "夜曲")
+        val track2 = sampleTrack("s2", "晴天")
+        val lyrics = sampleLyrics()
+        var playerVisible by mutableStateOf(false)
+        var suspended by mutableStateOf(false)
+        var snapshot by mutableStateOf(
+            PlayerSnapshot(
+                currentTrack = track1,
+                isPlaying = true,
+                positionMs = 1_000L,
+                durationMs = 220_000L,
+                queue = listOf(track1, track2),
+                queueIndex = 0,
+                lyrics = lyrics,
+            ),
+        )
+
+        fun assertNoLyricJumpFlashAcrossFrames(frames: Int = 20, checkSeekHint: Boolean = true) {
+            repeat(frames) {
+                ui.mainClock.advanceTimeBy(16)
+                ui.onNodeWithText("按确认键跳转", substring = true).assertDoesNotExist()
+                if (checkSeekHint) {
+                    ui.onNodeWithText("快进", substring = true).assertDoesNotExist()
+                }
+            }
+        }
+
+        ui.setContent {
+            LiquidGlassTheme {
+                CompositionLocalProvider(LocalSongActions provides SongActions(emptySet(), {}, {}, {})) {
+                    AppShell(
+                        focus = remember { ShellFocus() },
+                        tab = TopDestination.HOME,
+                        destination = TopDestination.HOME,
+                        onDestinationChange = {},
+                        nowPlaying = snapshot.currentTrack,
+                        isPlaying = snapshot.isPlaying,
+                        positionMs = snapshot.positionMs,
+                        durationMs = snapshot.durationMs,
+                        loginVisible = playerVisible || suspended,
+                        accountLabel = "登录",
+                        onAccountClick = {},
+                        onTogglePlay = {},
+                        onPrevious = {},
+                        onNext = {},
+                        onOpenPlayer = { playerVisible = true },
+                    ) {
+                        SongList(title = "测试歌单", tracks = listOf(track1, track2)) { clicked, list ->
+                            val idx = list.indexOfFirst { it.id == clicked.id }.coerceAtLeast(0)
+                            snapshot = snapshot.copy(currentTrack = clicked, queue = list, queueIndex = idx)
+                            playerVisible = true
+                        }
+                    }
+                    if (playerVisible) {
+                        NowPlayingScreen(
+                            player = snapshot,
+                            track = snapshot.currentTrack ?: track1,
+                            seek = {},
+                            toggle = {},
+                            previous = {},
+                            next = {},
+                            mode = {},
+                            select = { picked ->
+                                val idx = snapshot.queue.indexOfFirst { it.id == picked.id }.coerceAtLeast(0)
+                                snapshot = snapshot.copy(currentTrack = picked, queueIndex = idx)
+                            },
+                            media = { false },
+                            suspended = suspended,
+                            close = { playerVisible = false },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1. 从歌曲列表页点击进入播放页：逐帧不可闪现歌词跳转提示或进度条提示，且首帧直接落到 player-play
+        ui.onNodeWithTag("top-nav-HOME").assertIsFocused()
+        remote.pressDPadDown()
+        ui.onNodeWithTag("track-s1").assertIsFocused()
+        ui.mainClock.autoAdvance = false
+        try {
+            remote.pressDPadCenter()
+            assertNoLyricJumpFlashAcrossFrames(25)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-play").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("player-play").assertIsFocused()
+        ui.onNodeWithText("按确认键跳转", substring = true).assertDoesNotExist()
+
+        // 2. 打开队列 -> 返回键关闭 & 点选队列曲目关闭：退回队列时歌词区不得闪现
+        remote.pressDPadDown()
+        ui.onNodeWithTag("player-queue").assertIsFocused()
+        remote.pressDPadCenter()
+        val dialogQueueTrack1 = hasTestTag("track-s1") and isFocused() and hasAnyAncestor(isDialog())
+        val dialogQueueTrack2 = hasTestTag("track-s2") and isFocused() and hasAnyAncestor(isDialog())
+        ui.waitUntil(3_000) {
+            ui.onAllNodes(dialogQueueTrack1).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNode(dialogQueueTrack1).assertExists()
+
+        ui.mainClock.autoAdvance = false
+        try {
+            remote.pressBack()
+            assertNoLyricJumpFlashAcrossFrames(20)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.onNodeWithTag("player-queue").assertIsFocused()
+
+        remote.pressDPadCenter()
+        ui.waitUntil(3_000) {
+            ui.onAllNodes(dialogQueueTrack1).fetchSemanticsNodes().isNotEmpty()
+        }
+        remote.pressDPadDown()
+        ui.waitUntil(3_000) {
+            ui.onAllNodes(dialogQueueTrack2).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNode(dialogQueueTrack2).assertExists()
+        ui.mainClock.autoAdvance = false
+        try {
+            remote.pressDPadCenter()
+            assertNoLyricJumpFlashAcrossFrames(20)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.onNodeWithTag("player-queue").assertIsFocused()
+        assertEquals("s2", snapshot.currentTrack?.id)
+
+        // 3. 10 秒自动隐藏 -> 唤醒：全过程不可闪现，唤醒回到原停靠的 player-queue
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.mainClock.advanceTimeBy(9_900)
+            assertNoLyricJumpFlashAcrossFrames(40)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-asleep").fetchSemanticsNodes().isNotEmpty() }
+        ui.mainClock.autoAdvance = false
+        try {
+            remote.pressDPadUp()
+            assertNoLyricJumpFlashAcrossFrames(25)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.waitUntil(3_000) { ui.onAllNodesWithTag("player-asleep").fetchSemanticsNodes().isEmpty() }
+        ui.onNodeWithTag("player-queue").assertIsFocused()
+
+        // 4. 从 MV / 登录等遮罩层恢复（suspended: true -> false）时不可闪现
+        ui.runOnIdle { suspended = true }
+        ui.waitForIdle()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.runOnIdle { suspended = false }
+            assertNoLyricJumpFlashAcrossFrames(20)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.onNodeWithTag("player-queue").assertIsFocused()
+
+        // 5. 边界按上/下方向键不得越界落入歌词区（未主动右移进入选词模式前，歌词区连 Focused 语义都不存在）
+        remote.pressDPadDown()
+        ui.onNodeWithTag("player-queue").assertIsFocused()
+        ui.onNodeWithTag("player-lyrics").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Focused))
+        ui.onNodeWithText("按确认键跳转", substring = true).assertDoesNotExist()
+        remote.pressDPadUp()
+        ui.onNodeWithTag("player-play").assertIsFocused()
+        remote.pressDPadUp()
+        ui.onNodeWithTag("player-seek").assertIsFocused()
+        remote.pressDPadUp()
+        ui.onNodeWithTag("player-lyrics").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Focused))
+        remote.pressDPadUp()
+        ui.onNodeWithTag("player-lyrics").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Focused))
+        ui.onNodeWithText("按确认键跳转", substring = true).assertDoesNotExist()
+
+        // 6. 主动从最右列按右键仍可正常进入选词模式并退回
+        remote.pressDPadDown()
+        ui.onNodeWithTag("player-seek").assertIsFocused()
+        remote.pressDPadDown()
+        ui.onNodeWithTag("player-play").assertIsFocused()
+        remote.pressDPadRight()
+        remote.pressDPadRight()
+        ui.onNodeWithTag("player-lyrics").assertIsFocused()
+        ui.waitUntil(3_000) {
+            ui.onAllNodesWithText("按确认键跳转", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        remote.pressDPadLeft()
+        ui.onNodeWithTag("player-play").assertIsFocused()
+        ui.onNodeWithText("按确认键跳转", substring = true).assertDoesNotExist()
     }
 }

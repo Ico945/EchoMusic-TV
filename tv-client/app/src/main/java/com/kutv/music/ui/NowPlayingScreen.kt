@@ -5,6 +5,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -140,6 +141,10 @@ internal fun NowPlayingScreen(
     var last by remember { mutableStateOf(play) }
     var restoreTarget by remember { mutableStateOf(play) }
     var swallowed by remember { mutableIntStateOf(-1) }
+    var lyricBrowsingEnabled by remember { mutableStateOf(false) }
+    val lyricFocusRequester = remember { FocusRequester() }
+    val caption = remember(player.lyrics) { instrumentalCaption(player.lyrics) }
+    val canBrowseLyrics = !hidden && !queue && !suspended && caption == null && player.lyrics.isNotEmpty()
 
     // 全屏 Dialog 内的独立轻提示状态（递增 id 防竞态），并合并外部透传提示
     var localToast by remember { mutableStateOf<ToastNotice?>(null) }
@@ -180,16 +185,32 @@ internal fun NowPlayingScreen(
         if (!player.isPlaying) hidden = false
         if (player.isPlaying && !queue && !suspended) {
             delay(10_000)
-            restoreTarget = last
+            restoreTarget = if (last == lyricFocusRequester) play else last
+            lyricBrowsingEnabled = false
             hidden = true
+        }
+    }
+
+    LaunchedEffect(lyricBrowsingEnabled) {
+        if (!lyricBrowsingEnabled) return@LaunchedEffect
+        if (!canBrowseLyrics) {
+            lyricBrowsingEnabled = false
+            return@LaunchedEffect
+        }
+        if (!runCatching { lyricFocusRequester.requestFocus() }.getOrDefault(false)) {
+            withFrameNanos { }
+            if (!canBrowseLyrics || !runCatching { lyricFocusRequester.requestFocus() }.getOrDefault(false)) {
+                lyricBrowsingEnabled = false
+            }
         }
     }
 
     val back: () -> Unit = {
         when {
             queue -> {
-                queue = false
                 restoreTarget = listButton
+                runCatching { listButton.requestFocus() }
+                queue = false
             }
             else -> close()
         }
@@ -198,10 +219,16 @@ internal fun NowPlayingScreen(
     FullscreenLayer(back, keepScreenOn = true) {
         LaunchedEffect(track.mvId) {
             if (!hidden && !queue && !suspended && track.mvId.isNullOrBlank() && last == buttons[4]) {
-                play.requestFocus()
+                if (!runCatching { play.requestFocus() }.getOrDefault(false)) {
+                    withFrameNanos { }
+                    runCatching { play.requestFocus() }
+                }
             }
         }
         LaunchedEffect(hidden, queue, suspended) {
+            if (hidden || queue || suspended) {
+                lyricBrowsingEnabled = false
+            }
             if (!suspended && !queue) {
                 if (hidden) {
                     if (!runCatching { sleep.requestFocus() }.getOrDefault(false)) {
@@ -209,15 +236,30 @@ internal fun NowPlayingScreen(
                         runCatching { sleep.requestFocus() }
                     }
                 } else {
-                    withFrameNanos { }
                     if (!runCatching { restoreTarget.requestFocus() }.getOrDefault(false)) {
-                        play.requestFocus()
+                        withFrameNanos { }
+                        if (!runCatching { restoreTarget.requestFocus() }.getOrDefault(false)) {
+                            runCatching { play.requestFocus() }
+                        }
                     }
                 }
             }
         }
         Box(
-            Modifier.fillMaxSize().onPreviewKeyEvent { e ->
+            Modifier
+                .fillMaxSize()
+                .focusProperties {
+                    onEnter = {
+                        if (!queue) {
+                            val target = if (hidden) sleep else restoreTarget
+                            if (!runCatching { target.requestFocus() }.getOrDefault(false)) {
+                                runCatching { play.requestFocus() }
+                            }
+                        }
+                    }
+                }
+                .focusGroup()
+                .onPreviewKeyEvent { e ->
                 val native = e.nativeKeyEvent
                 if (native.keyCode == swallowed) {
                     if (native.action == RemoteKey.ACTION_UP) swallowed = -1
@@ -264,27 +306,38 @@ internal fun NowPlayingScreen(
             val palette = albumPalette(effectiveArtwork)
             AmbientBackground(palette, stage = true)
 
-            val lyricFocusRequester = remember { FocusRequester() }
-            val caption = remember(player.lyrics) { instrumentalCaption(player.lyrics) }
-            val rightTarget = when {
-                queue -> FocusRequester.Default
-                caption != null -> FocusRequester.Cancel
-                else -> lyricFocusRequester
-            }
-            // Read before Compose detaches the lyrics and assigns focus to another control.
-            val leavingLyrics = caption != null && last == lyricFocusRequester
-            LaunchedEffect(rightTarget) {
+            // 仅当用户主动从最右列控件按右键时才解锁歌词区获焦，杜绝首次进页/切队列/唤醒时任何误落焦闪现
+            val leavingLyrics = caption != null && (lyricBrowsingEnabled || last == lyricFocusRequester)
+            LaunchedEffect(caption != null) {
                 if (leavingLyrics) {
+                    lyricBrowsingEnabled = false
                     if (restoreTarget == lyricFocusRequester) restoreTarget = play
                     last = play
                     if (!queue && !hidden && !suspended) {
-                        withFrameNanos { }
-                        play.requestFocus()
+                        if (!runCatching { play.requestFocus() }.getOrDefault(false)) {
+                            withFrameNanos { }
+                            runCatching { play.requestFocus() }
+                        }
                     }
                 }
             }
             fun Modifier.anchor(r: FocusRequester) =
-                focusRequester(r).onFocusChanged { if (it.isFocused && !hidden) last = r }
+                focusRequester(r).onFocusChanged {
+                    if (it.isFocused && !hidden && (r != lyricFocusRequester || lyricBrowsingEnabled)) {
+                        last = r
+                    }
+                }
+            fun Modifier.routeRightToLyrics(): Modifier =
+                this.focusProperties { right = if (queue) FocusRequester.Default else FocusRequester.Cancel }
+                    .onPreviewKeyEvent { event ->
+                        if (canBrowseLyrics && event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
+                            epoch++
+                            lyricBrowsingEnabled = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
 
             var burnInStep by remember { mutableIntStateOf(0) }
             LaunchedEffect(hidden) {
@@ -465,7 +518,11 @@ internal fun NowPlayingScreen(
                                         }
                                     },
                                     modifier = Modifier.heightIn(min = 30.dp).anchor(qualityButton)
-                                        .focusProperties { down = slider },
+                                        .focusProperties {
+                                            up = FocusRequester.Cancel
+                                            left = FocusRequester.Cancel
+                                            down = slider
+                                        },
                                     surfaceStyle = SurfaceStyle.QUIET,
                                     shapeOverride = pillShape,
                                 ) {
@@ -493,8 +550,11 @@ internal fun NowPlayingScreen(
                                     },
                                     modifier = Modifier.heightIn(min = 30.dp).anchor(timerButton)
                                         .focusProperties {
+                                            up = FocusRequester.Cancel
                                             down = slider
-                                            if (track.mvId.isNullOrBlank() || actions == null) right = rightTarget
+                                        }
+                                        .let { m ->
+                                            if (track.mvId.isNullOrBlank() || actions == null) m.routeRightToLyrics() else m
                                         },
                                     selected = sleepMinutes > 0,
                                     surfaceStyle = if (sleepMinutes > 0) SurfaceStyle.RAISED else SurfaceStyle.QUIET,
@@ -516,9 +576,10 @@ internal fun NowPlayingScreen(
                                         },
                                         modifier = Modifier.heightIn(min = 30.dp).anchor(buttons[4])
                                             .focusProperties {
+                                                up = FocusRequester.Cancel
                                                 down = slider
-                                                right = rightTarget
-                                            },
+                                            }
+                                            .routeRightToLyrics(),
                                     ) {
                                         Icon(painterResource(R.drawable.ic_mv), "切换 MV",
                                             Modifier.padding(horizontal = TvSpace.SM).size(20.dp), tint = glass.ink)
@@ -550,7 +611,12 @@ internal fun NowPlayingScreen(
                             toggle = toggle,
                             seekTo = seekTo,
                             onInteraction = { epoch++ },
-                            modifier = Modifier.anchor(slider).focusProperties { down = play; up = qualityButton },
+                            modifier = Modifier.anchor(slider).focusProperties {
+                                up = qualityButton
+                                down = play
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                            },
                         )
 
                         // 上排居中主播控：[ 上一首 — 纯白高亮播放/暂停 — 下一首 ]
@@ -571,7 +637,10 @@ internal fun NowPlayingScreen(
                                 label = "上一首",
                                 icon = R.drawable.ic_prev,
                                 modifier = Modifier.size(42.dp).anchor(buttons[0])
-                                    .focusProperties { up = slider },
+                                    .focusProperties {
+                                        up = slider
+                                        left = FocusRequester.Cancel
+                                    },
                                 surfaceStyle = SurfaceStyle.NONE,
                                 onClick = previous,
                             )
@@ -600,10 +669,8 @@ internal fun NowPlayingScreen(
                                 modifier = Modifier
                                     .size(42.dp)
                                     .anchor(buttons[1])
-                                    .focusProperties {
-                                        up = slider
-                                        right = rightTarget
-                                    },
+                                    .focusProperties { up = slider }
+                                    .routeRightToLyrics(),
                                 surfaceStyle = SurfaceStyle.NONE,
                                 onClick = next,
                             )
@@ -619,7 +686,11 @@ internal fun NowPlayingScreen(
                                     .getOrElse(player.repeatMode) { "顺序播放" },
                                 icon = if (player.repeatMode == 1) R.drawable.ic_repeat_one else R.drawable.ic_repeat,
                                 modifier = Modifier.size(36.dp).anchor(buttons[2])
-                                    .focusProperties { up = play },
+                                    .focusProperties {
+                                        up = play
+                                        down = FocusRequester.Cancel
+                                        left = FocusRequester.Cancel
+                                    },
                                 selected = player.repeatMode != 0,
                                 surfaceStyle = if (player.repeatMode != 0) SurfaceStyle.RAISED else SurfaceStyle.NONE,
                             ) {
@@ -632,7 +703,10 @@ internal fun NowPlayingScreen(
                                     else if (queue) back() else queue = true
                                 },
                                 modifier = Modifier.heightIn(min = 38.dp).anchor(listButton)
-                                    .focusProperties { up = play }.testTag("player-queue"),
+                                    .focusProperties {
+                                        up = play
+                                        down = FocusRequester.Cancel
+                                    }.testTag("player-queue"),
                                 selected = queue,
                                 surfaceStyle = if (queue) SurfaceStyle.RAISED else SurfaceStyle.QUIET,
                             ) {
@@ -654,8 +728,9 @@ internal fun NowPlayingScreen(
                                 modifier = Modifier.size(36.dp).anchor(buttons[3])
                                     .focusProperties {
                                         up = play
-                                        right = rightTarget
-                                    },
+                                        down = FocusRequester.Cancel
+                                    }
+                                    .routeRightToLyrics(),
                                 selected = liked,
                                 surfaceStyle = if (liked) SurfaceStyle.RAISED else SurfaceStyle.NONE,
                             ) {
@@ -691,6 +766,8 @@ internal fun NowPlayingScreen(
                             modifier = Modifier.anchor(lyricFocusRequester),
                             leftTarget = play,
                             hidden = hidden,
+                            focusEnabled = lyricBrowsingEnabled && !hidden && !queue && !suspended,
+                            onExitLyrics = { lyricBrowsingEnabled = false },
                             onSeekToLine = { targetMs ->
                                 seekTo(track.id, targetMs)
                                 showPlayerToast("已跳转到 ${clockTime(targetMs)}")
@@ -840,6 +917,8 @@ private fun LyricPane(
     modifier: Modifier = Modifier,
     leftTarget: FocusRequester,
     hidden: Boolean = false,
+    focusEnabled: Boolean = false,
+    onExitLyrics: () -> Unit = {},
     onSeekToLine: (Long) -> Unit = {},
     onInteraction: () -> Unit = {},
 ) {
@@ -851,8 +930,8 @@ private fun LyricPane(
     var browsingIndex by remember(lines) { mutableStateOf<Int?>(null) }
     var browseIdleTick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(hidden) {
-        if (hidden) {
+    LaunchedEffect(hidden, focusEnabled) {
+        if (hidden || !focusEnabled) {
             browsingFocused = false
             browsingIndex = null
         }
@@ -870,16 +949,23 @@ private fun LyricPane(
             .fillMaxSize()
             .testTag("player-lyrics")
             .onFocusChanged {
-                val activeFocus = !hidden && it.isFocused
+                val activeFocus = focusEnabled && !hidden && it.isFocused
+                val wasFocused = browsingFocused
                 browsingFocused = activeFocus
                 if (!activeFocus) {
                     browsingIndex = null
+                    if (wasFocused) onExitLyrics()
                 } else if (lines.isNotEmpty() && browsingIndex == null) {
                     browsingIndex = active
                 }
             }
-            .focusProperties { canFocus = !hidden }
-            .focusable(enabled = lines.isNotEmpty() && !hidden)
+            .focusProperties {
+                canFocus = focusEnabled && lines.isNotEmpty() && !hidden
+                up = FocusRequester.Cancel
+                down = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+            }
+            .focusable(enabled = focusEnabled && lines.isNotEmpty() && !hidden)
             .onPreviewKeyEvent { event ->
                 if (!browsingFocused || lines.isEmpty() || event.type != KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
@@ -899,20 +985,25 @@ private fun LyricPane(
                         browsingIndex = (base + 1).coerceAtMost(lines.lastIndex)
                         true
                     }
+                    Key.DirectionRight -> true
                     Key.DirectionLeft -> {
                         onInteraction()
+                        browsingFocused = false
                         browsingIndex = null
                         leftTarget.requestFocus()
+                        onExitLyrics()
                         true
                     }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                         onInteraction()
                         val idx = browsingIndex ?: active
+                        browsingFocused = false
+                        browsingIndex = null
                         lines.getOrNull(idx)?.let { selected ->
                             onSeekToLine(selected.startMs)
-                            browsingIndex = null
-                            leftTarget.requestFocus()
                         }
+                        leftTarget.requestFocus()
+                        onExitLyrics()
                         true
                     }
                     else -> false
@@ -1011,7 +1102,7 @@ private fun LyricPane(
                     }
                 }
             }
-            val browsedLine = if (!hidden && browsingFocused) browsingIndex?.let(lines::getOrNull) else null
+            val browsedLine = if (focusEnabled && !hidden && browsingFocused) browsingIndex?.let(lines::getOrNull) else null
             if (browsedLine != null) {
                 Box(
                     Modifier
