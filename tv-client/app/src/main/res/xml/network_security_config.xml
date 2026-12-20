@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false">
+    <!-- Android network-security-config does not support private CIDR ranges for LAN
+         WebDAV servers (NAS / AList / OpenList). HTTPS remains strictly enforced in
+         code for KuGou APIs (KugouDomainPolicy), GitHub updates (GithubUpdateClient),
+         and all non-LAN WebDAV URLs (WebDavUrlPolicy). -->
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
-    <!-- KuGou's media CDN returns HTTP URLs and its multi-level hosts do not
-         present certificates matching those hostnames. Scope cleartext to
-         media-only KuGou domains; all API bases remain HTTPS-enforced in code. -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">kugou.com</domain>
         <domain includeSubdomains="true">kugou.net</domain>

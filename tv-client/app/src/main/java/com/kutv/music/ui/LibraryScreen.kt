@@ -19,6 +19,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -263,7 +264,14 @@ private val secondaryLibraryTiles = listOf(
     ),
 )
 
-private val sections = (primaryLibraryTiles + secondaryLibraryTiles).map { it.section to it.title }
+private val cloudLibraryTile = LibraryTileSpec(
+    section = LibrarySection.CLOUD,
+    title = "酷狗云盘",
+    subtitle = "播放酷狗账号上传的歌曲",
+    iconRes = R.drawable.ic_cloud,
+)
+
+private val sections = (primaryLibraryTiles + secondaryLibraryTiles + cloudLibraryTile).map { it.section to it.title }
 
 private data class CachedGridSection(
     val cards: List<ContentCard>,
@@ -275,6 +283,7 @@ private data class CachedGridSection(
 internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, login: () -> Unit) {
     val focus = LocalShellFocus.current
     var section by rememberSaveable { mutableStateOf<LibrarySection?>(null) }
+    var webDavOpen by rememberSaveable { mutableStateOf(false) }
     var collection by rememberSaveable { mutableStateOf<String?>(null) }
     var collectionTitle by rememberSaveable { mutableStateOf("") }
     var collectionArtwork by rememberSaveable { mutableStateOf("") }
@@ -283,12 +292,13 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
     val gridHolder = rememberSaveableStateHolder()
     val cachedGrids = remember(account?.userId) { mutableStateMapOf<LibrarySection, CachedGridSection>() }
     var returningToSection by remember { mutableStateOf<LibrarySection?>(null) }
+    var returningToWebDav by remember { mutableStateOf(false) }
     val active = section
     val title = sections.find { it.first == active }?.second.orEmpty()
     val liked by model.favoriteKeys.collectAsState()
     val additions by model.favoriteAdditions.collectAsState()
 
-    BackHandler(enabled = active != null) {
+    BackHandler(enabled = active != null && !webDavOpen) {
         if (collection != null) {
             returningToGrid = true
             collection = null
@@ -299,7 +309,15 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
     }
 
     val sectionList = rememberLazyListState()
-    if (active == null) {
+    if (webDavOpen) {
+        WebDavScreen(
+            model = model,
+            onExitToLibrary = {
+                returningToWebDav = true
+                webDavOpen = false
+            },
+        )
+    } else if (active == null) {
         val openSection: (LibrarySection) -> Unit = { dest ->
             if (account == null) login()
             else {
@@ -309,11 +327,17 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
         }
 
         val returnAnchor = remember { FocusRequester() }
-        LaunchedEffect(returningToSection) {
-            if (returningToSection == null) return@LaunchedEffect
+        val webDavReturnAnchor = remember { FocusRequester() }
+        LaunchedEffect(returningToSection, returningToWebDav) {
+            if (returningToSection == null && !returningToWebDav) return@LaunchedEffect
             withFrameNanos { }
-            returnAnchor.requestFocus()
-            returningToSection = null
+            if (returningToWebDav) {
+                runCatching { webDavReturnAnchor.requestFocus() }
+                returningToWebDav = false
+            } else {
+                runCatching { returnAnchor.requestFocus() }
+                returningToSection = null
+            }
         }
         fun Modifier.restore(spec: LibraryTileSpec) =
             if (returningToSection == spec.section) focusRequester(returnAnchor) else this
@@ -426,7 +450,7 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
                 }
             }
 
-            // 第 2 行 3 张歌单与专辑卡（每张均挂载 contentEdges(last = true) 以直达 MiniPlayer）
+            // 第 2 行 3 张歌单与专辑卡
             item {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -435,10 +459,41 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
                     secondaryLibraryTiles.forEach { spec ->
                         LibraryEntryCard(
                             spec = spec,
-                            modifier = Modifier.weight(1f).restore(spec).heightIn(min = 96.dp).contentEdges(last = true),
+                            modifier = Modifier.weight(1f).restore(spec).heightIn(min = 96.dp),
                             onClick = { openSection(spec.section) },
                         )
                     }
+                }
+            }
+
+            // 第 3 行：酷狗云盘 + 自定义网盘（WebDAV 无需登录酷狗即可使用）
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+                ) {
+                    LibraryEntryCard(
+                        spec = cloudLibraryTile,
+                        modifier = Modifier
+                            .weight(1f)
+                            .restore(cloudLibraryTile)
+                            .heightIn(min = 96.dp)
+                            .contentEdges(last = true)
+                            .testTag("library-entry-kugou-cloud"),
+                        onClick = { openSection(LibrarySection.CLOUD) },
+                    )
+                    CustomDriveEntryCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(if (returningToWebDav) Modifier.focusRequester(webDavReturnAnchor) else Modifier)
+                            .heightIn(min = 96.dp)
+                            .contentEdges(last = true)
+                            .testTag("library-entry-webdav"),
+                        onClick = {
+                            focus?.pendingEntry = true
+                            webDavOpen = true
+                        },
+                    )
                 }
             }
         }
@@ -461,26 +516,35 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
             initialCursor = snapshot?.cursor,
             initialMore = snapshot?.more ?: true,
             onStateChanged = { items, nextCursor, hasMore ->
-                if (active != LibrarySection.HISTORY && active != LibrarySection.FAVORITE_SONGS) {
+                if (active != LibrarySection.HISTORY && active != LibrarySection.FAVORITE_SONGS && active != LibrarySection.CLOUD) {
                     cachedGrids[active] = CachedGridSection(items, nextCursor, hasMore)
                 }
             },
         ) { cards, nextCursor, footer ->
-            if (active == LibrarySection.HISTORY || active == LibrarySection.FAVORITE_SONGS) {
-                val tracks = remember(cards, liked, additions) {
-                    val page = cards.mapNotNull { model.boundTrack(it.id) }
-                    if (active == LibrarySection.HISTORY) page else (additions + page)
-                        .filter { liked?.contains(it.favoriteKey()) != false }
-                        .distinctBy { it.favoriteKey() }
+            if (active == LibrarySection.HISTORY || active == LibrarySection.FAVORITE_SONGS || active == LibrarySection.CLOUD) {
+                val tracks = remember(cards, liked, additions, active) {
+                    val page = cards.mapNotNull { card ->
+                        model.boundTrack(card.id)
+                            ?: if (active == LibrarySection.CLOUD) model.boundTrack(card.id.removePrefix("cloud:")) else null
+                    }
+                    when (active) {
+                        LibrarySection.FAVORITE_SONGS -> (additions + page)
+                            .filter { liked?.contains(it.favoriteKey()) != false }
+                            .distinctBy { it.favoriteKey() }
+                        else -> page
+                    }
                 }
                 val continuation = nextCursor?.let { cursorValue ->
                     TrackPageContinuation(cursorValue) { pageCursor ->
                         model.content.librarySection(active, pageCursor).map { cardPage ->
-                            val resolvedTracks = cardPage.items.mapNotNull { model.boundTrack(it.id) }
-                            val filteredTracks = if (active == LibrarySection.HISTORY) {
-                                resolvedTracks
-                            } else {
+                            val resolvedTracks = cardPage.items.mapNotNull { card ->
+                                model.boundTrack(card.id)
+                                    ?: if (active == LibrarySection.CLOUD) model.boundTrack(card.id.removePrefix("cloud:")) else null
+                            }
+                            val filteredTracks = if (active == LibrarySection.FAVORITE_SONGS) {
                                 resolvedTracks.filter { liked?.contains(it.favoriteKey()) != false }
+                            } else {
+                                resolvedTracks
                             }
                             PagedResult(
                                 items = filteredTracks,
@@ -491,15 +555,23 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
                         }
                     }
                 }
-                SongList(
-                    title = title,
-                    tracks = tracks,
-                    footer = footer,
-                    onPlayAll = if (tracks.isNotEmpty()) ({ model.playAll(tracks, continuation) }) else null,
-                    hasMore = nextCursor != null,
-                    focusPlayAllFirst = false,
-                    play = { track, queueTracks -> model.play(track, queueTracks, continuation) },
-                )
+                if (active == LibrarySection.CLOUD && tracks.isEmpty() && footer == null) {
+                    TvStatePanel(
+                        iconRes = R.drawable.ic_cloud,
+                        title = "酷狗云盘暂无歌曲",
+                        message = "在手机酷狗 App 上传个人歌曲后，即可在这里直接播放",
+                    )
+                } else {
+                    SongList(
+                        title = title,
+                        tracks = tracks,
+                        footer = footer,
+                        onPlayAll = if (tracks.isNotEmpty()) ({ model.playAll(tracks, continuation) }) else null,
+                        hasMore = nextCursor != null,
+                        focusPlayAllFirst = false,
+                        play = { track, queueTracks -> model.play(track, queueTracks, continuation) },
+                    )
+                }
             } else {
                 gridHolder.SaveableStateProvider("grid-${active.name}") {
                     Column(Modifier.fillMaxSize()) {
@@ -534,6 +606,7 @@ private fun LibraryEntryCard(
     val tint = when (spec.section) {
         LibrarySection.FAVORITE_SONGS -> glass.accent
         LibrarySection.HISTORY -> if (glass.dark) Color(0xFF86D5D0) else Color(0xFF116664)
+        LibrarySection.CLOUD -> if (glass.dark) Color(0xFF8AB4F8) else Color(0xFF1A56B0)
         else -> glass.ink
     }
     val primary = spec in primaryLibraryTiles
@@ -577,6 +650,57 @@ private fun LibraryEntryCard(
                 )
                 Text(
                     text = spec.subtitle,
+                    color = glass.secondary,
+                    fontSize = TvType.Body,
+                    lineHeight = TvType.BodyLine,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomDriveEntryCard(
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val tint = if (glass.dark) Color(0xFFB39DDB) else Color(0xFF513885)
+    GlassAction(
+        onClick = onClick,
+        modifier = modifier,
+        size = FocusSize.CARD,
+        surfaceStyle = SurfaceStyle.QUIET,
+        shapeOverride = RoundedCornerShape(TvRadius.LG),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
+        ) {
+            Box(
+                Modifier.size(44.dp).background(tint.copy(alpha = 0.14f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_nas_drive),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = tint,
+                )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "自定义网盘",
+                    color = glass.ink,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "WebDAV / NAS / AList 免登录播放",
                     color = glass.secondary,
                     fontSize = TvType.Body,
                     lineHeight = TvType.BodyLine,

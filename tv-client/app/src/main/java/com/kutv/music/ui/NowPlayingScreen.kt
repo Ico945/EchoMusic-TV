@@ -521,7 +521,9 @@ internal fun NowPlayingScreen(
                             ) {
                                 GlassAction(
                                     onClick = {
-                                        if (qualityChoices.size <= 1) {
+                                        if (track.source is PlaybackSource.WebDav) {
+                                            showPlayerToast("当前网盘歌曲为原始格式 ${qualityLabel(activeQuality)}")
+                                        } else if (qualityChoices.size <= 1) {
                                             showPlayerToast("当前歌曲仅支持 ${qualityLabel(activeQuality)}")
                                         } else {
                                             val idx = qualityChoices.indexOf(activeQuality)
@@ -943,6 +945,8 @@ private fun qualityLabel(quality: String): String = when (quality.lowercase()) {
     "320" -> "高品 320K"
     "128" -> "标准 128K"
     "super" -> "至臻母带"
+    "cloud" -> "酷狗云盘"
+    "webdav" -> "网盘"
     else -> quality.uppercase()
 }
 

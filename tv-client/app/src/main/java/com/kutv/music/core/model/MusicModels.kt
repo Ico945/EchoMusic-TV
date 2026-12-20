@@ -16,6 +16,16 @@ sealed interface PlaybackSource {
         val albumId: String? = null,
         val lyricId: String? = null,
         val preferredQuality: String = "128",
+        val isCloud: Boolean = false,
+        val cloudName: String? = null,
+    ) : PlaybackSource
+
+    /** Credentials live exclusively in EncryptedWebDavAccountStore, never inside the source. */
+    data class WebDav(
+        val accountId: String,
+        val remotePath: String,
+        val lrcPath: String? = null,
+        val format: String = "",
     ) : PlaybackSource
 }
 

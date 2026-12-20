@@ -16,6 +16,8 @@ object KugouSigner {
     const val REGISTER = "1014"
     // Public compatibility salt from KuGouMusicApi util/helper.js (a5a98013).
     const val SIGN_KEY_LITE = "185672dd44712f60bb1736df5a377e82" // gitleaks:allow
+    // Public compatibility salt from KuGouMusicApi util/helper.js signCloudKey.
+    const val SIGN_CLOUD_KEY = "ebd1ac3134c880bda6a2194537843caa0162e2e7" // gitleaks:allow
 
     fun md5(input: String): String = MessageDigest.getInstance("MD5")
         .digest(input.toByteArray(Charsets.UTF_8))
@@ -76,6 +78,12 @@ object KugouSigner {
         clientVersion: Int = CLIENT_VERSION,
         salt: String = ANDROID_LITE,
     ): String = md5("$appId$salt$clientVersion$data")
+
+    fun signCloudKey(
+        hash: String,
+        pid: Int = 20026,
+        salt: String = SIGN_CLOUD_KEY,
+    ): String = md5("musicclound$hash$pid$salt")
 
     fun sign(request: KugouRequest): KugouRequest {
         if (request.signMode == KugouSignMode.NONE) return request

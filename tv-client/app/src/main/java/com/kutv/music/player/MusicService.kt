@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
@@ -14,6 +15,9 @@ import com.kutv.music.AppGraph
 import com.kutv.music.application.playback.AndroidEqualizerController
 import com.kutv.music.application.playback.AudioEffectRuntime
 import com.kutv.music.application.playback.PlaybackErrorRuntime
+import com.kutv.music.webdav.MultiSchemeMediaDataSourceFactory
+import com.kutv.music.webdav.SmbDataSource
+import com.kutv.music.webdav.WebDavOkHttpDataSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,7 +55,13 @@ class MusicService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         AppGraph.initialize(this)
+        val dataSourceFactory = MultiSchemeMediaDataSourceFactory(
+            context = this,
+            httpFactory = WebDavOkHttpDataSource.Factory(AppGraph.mediaOkHttpClient),
+            smbFactory = SmbDataSource.Factory(AppGraph.webDavAccountStore, AppGraph.smbClient),
+        )
         val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)

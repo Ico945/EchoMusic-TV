@@ -26,8 +26,8 @@ android {
         applicationId = "com.kutv.music"
         minSdk = 26 // Android 8.0，覆盖绝大多数 TV
         targetSdk = 35
-        versionCode = 41
-        versionName = "0.5.0-native.21"
+        versionCode = 42
+        versionName = "0.5.0-native.22"
         // P1（第十轮）：androidTest 正确 Runner（否则 AndroidJUnit4 测试无法被设备发现/运行）
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -97,6 +97,17 @@ android {
         buildConfig = true
     }
 
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE.md",
+                "META-INF/NOTICE.md",
+            )
+        }
+    }
+
 }
 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
@@ -128,6 +139,8 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     // Explicit dependency for cancellable API calls; same version already used by Coil.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // SMB2/SMB3 client for local NAS music shares (jcifs-ng).
+    implementation("eu.agno3.jcifs:jcifs-ng:2.1.10")
 
     // ---- 测试（第九轮 P1：质量保障）----
     testImplementation("junit:junit:4.13.2")

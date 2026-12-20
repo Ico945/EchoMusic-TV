@@ -7,6 +7,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import com.kutv.music.core.model.PlaybackSource
 import com.kutv.music.direct.KugouDomainPolicy
+import com.kutv.music.webdav.WebDavUrlPolicy
 import java.net.URI
 
 internal data class ControlledQueueMetadata(
@@ -34,6 +35,12 @@ internal fun QueueTrack.toControlledMetadata(quality: String): ControlledQueueMe
                     value.albumId?.let(::add)
                     value.lyricId?.let(::add)
                     add(value.preferredQuality)
+                    if (value.isCloud) add("cloud")
+                }
+                is PlaybackSource.WebDav -> {
+                    add(QueueMetadataKeys.SOURCE_WEBDAV)
+                    add(value.accountId)
+                    if (value.format.isNotBlank()) add(value.format)
                 }
             }
         },
@@ -51,6 +58,7 @@ fun isSupportedPlaybackUri(uri: String, allowCleartext: Boolean): Boolean {
 fun isAllowedResolvedPlaybackUri(item: ResolvedQueueTrack): Boolean = when (item.track.source) {
     is PlaybackSource.Local -> isSupportedPlaybackUri(item.streamUrl, allowCleartext = false)
     is PlaybackSource.Kugou -> KugouDomainPolicy.isAllowedMediaUrl(item.streamUrl)
+    is PlaybackSource.WebDav -> WebDavUrlPolicy.isAllowedStreamUrl(item.streamUrl)
 }
 
 internal fun restorePlayerPaused(player: Player, mediaItem: MediaItem, positionMs: Long) {
@@ -159,7 +167,11 @@ class Media3QueuePlayer(
 
 /** Public session projection deliberately excludes the resolved URI and source hash. */
 internal fun QueueTrack.toSessionMediaItem(
-    quality: String = (source as? PlaybackSource.Kugou)?.preferredQuality ?: "LOCAL",
+    quality: String = when (val s = source) {
+        is PlaybackSource.Kugou -> s.preferredQuality
+        is PlaybackSource.WebDav -> s.format.ifBlank { "WEBDAV" }
+        is PlaybackSource.Local -> "LOCAL"
+    },
 ): MediaItem {
         val track = this
         val controlled = track.toControlledMetadata(quality)
@@ -178,6 +190,12 @@ internal fun QueueTrack.toSessionMediaItem(
                     putString(QueueMetadataKeys.SOURCE_ALBUM_ID, source.albumId)
                     putString(QueueMetadataKeys.SOURCE_LYRIC_ID, source.lyricId)
                     putString(QueueMetadataKeys.SOURCE_QUALITY, source.preferredQuality)
+                    if (source.isCloud) putBoolean(QueueMetadataKeys.SOURCE_IS_CLOUD, true)
+                }
+                is PlaybackSource.WebDav -> {
+                    putString(QueueMetadataKeys.SOURCE_KIND, QueueMetadataKeys.SOURCE_WEBDAV)
+                    putString(QueueMetadataKeys.SOURCE_ACCOUNT_ID, source.accountId)
+                    putString(QueueMetadataKeys.SOURCE_FORMAT, source.format)
                 }
             }
         }
@@ -188,12 +206,14 @@ internal fun QueueTrack.toSessionMediaItem(
             // Media3 does not compare Bundle contents in metadata equality.
             // A meaningful description updates system metadata as well as the
             // private quality extras, without changing the song title or artist.
-            .setDescription(when (quality) {
-                "128" -> "音质：标准 · 128 kbps"
-                "320" -> "音质：高品质 · 320 kbps"
-                "flac" -> "音质：无损"
-                "hires" -> "音质：Hi-Res 母带"
-                "LOCAL" -> "音质：本地音源"
+            .setDescription(when {
+                track.source is PlaybackSource.WebDav -> "音质：网盘 · ${quality.uppercase()}"
+                quality == "128" -> "音质：标准 · 128 kbps"
+                quality == "320" -> "音质：高品质 · 320 kbps"
+                quality == "flac" -> "音质：无损"
+                quality == "hires" -> "音质：Hi-Res 母带"
+                quality == "cloud" -> "音质：酷狗云盘"
+                quality == "LOCAL" -> "音质：本地音源"
                 else -> "音质：$quality"
             })
             .setArtworkUri(track.artworkUrl.takeIf { it.isNotBlank() }?.let(Uri::parse))

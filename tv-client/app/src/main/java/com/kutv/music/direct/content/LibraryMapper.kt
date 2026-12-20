@@ -79,10 +79,12 @@ object LibraryMapper {
         return buildList {
             repeat(array.length()) { index ->
                 val item = array.optJSONObject(index) ?: return@repeat
-                val albumAudioId = firstString(item, "album_audio_id", "audio_id", "mixsongid") ?: return@repeat
+                val cardKey = sequenceOf("album_audio_id", "audio_id", "mixsongid", "kv_id", "fileid", "file_id", "id", "hash")
+                    .mapNotNull { key -> firstString(item, key)?.trim()?.takeIf { it.isNotEmpty() && it != "0" } }
+                    .firstOrNull() ?: return@repeat
                 add(
                     ContentCard(
-                        id = "cloud:$albumAudioId",
+                        id = "cloud:$cardKey",
                         title = firstString(item, "filename", "name", "songname", "title").orEmpty(),
                         kind = ContentKind.SONG,
                         artworkUrl = image(firstString(item, "img", "pic", "cover").orEmpty()),
@@ -97,9 +99,11 @@ object LibraryMapper {
         val result = linkedMapOf<String, String>()
         repeat(array.length()) { index ->
             val item = array.optJSONObject(index) ?: return@repeat
-            val albumAudioId = firstString(item, "album_audio_id", "audio_id", "mixsongid") ?: return@repeat
+            val cardKey = sequenceOf("album_audio_id", "audio_id", "mixsongid", "kv_id", "fileid", "file_id", "id", "hash")
+                .mapNotNull { key -> firstString(item, key)?.trim()?.takeIf { it.isNotEmpty() && it != "0" } }
+                .firstOrNull() ?: return@repeat
             val kvId = firstString(item, "kv_id", "fileid", "file_id") ?: return@repeat
-            result["cloud:$albumAudioId"] = kvId
+            result["cloud:$cardKey"] = kvId
         }
         return result
     }

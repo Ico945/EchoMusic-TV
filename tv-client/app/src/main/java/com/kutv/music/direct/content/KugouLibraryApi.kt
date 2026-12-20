@@ -147,7 +147,11 @@ class KugouLibraryApi(
                 .put("pagesize", pageSize)
                 .put("getkmr", 1),
             credentials = credentials,
-        )
+        ).also { json ->
+            if (json.has("status") && json.optInt("status", 1) != 1) {
+                throw KugouNetworkException(KugouNetworkErrorKind.DATA)
+            }
+        }
     }
 
     /** Echo favoritesActions + playlist_track_all.js read by gid, never by listid. */
@@ -488,8 +492,8 @@ class KugouLibraryApi(
                     "appid" to KugouSigner.APP_ID,
                     "p" to p,
                 ),
-                body = encrypted.encoded,
-                signMode = KugouSignMode.ANDROID,
+                body = Base64.getDecoder().decode(encrypted.encoded),
+                signMode = KugouSignMode.NONE,
                 clearDefaultParams = true,
             ),
         )

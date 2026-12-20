@@ -3,6 +3,7 @@ package com.kutv.music
 import android.content.Context
 import androidx.media3.session.MediaController
 import com.kutv.music.application.auth.AuthUseCases
+import com.kutv.music.application.playback.CompositeLyricsRepository
 import com.kutv.music.application.playback.Media3PlayerPort
 import com.kutv.music.application.playback.MusicRepositoryLyricsRepository
 import com.kutv.music.application.playback.PlaybackControllerFacade
@@ -39,6 +40,14 @@ import com.kutv.music.player.PlaybackResumeStore
 import com.kutv.music.player.QueueTrackResolver
 import com.kutv.music.video.PlaybackOwnership
 import com.kutv.music.video.MvResolverAdmission
+import com.kutv.music.webdav.EncryptedWebDavAccountStore
+import com.kutv.music.webdav.SmbArtworkFetcher
+import com.kutv.music.webdav.SmbClient
+import com.kutv.music.webdav.WebDavAccountStore
+import com.kutv.music.webdav.WebDavClient
+import com.kutv.music.webdav.WebDavOriginAuthInterceptor
+import coil.Coil
+import coil.ImageLoader
 
 object AppGraph {
     @Volatile
@@ -80,6 +89,18 @@ object AppGraph {
     lateinit var settingsRepository: TvSettingsRepository
         private set
 
+    lateinit var webDavAccountStore: WebDavAccountStore
+        private set
+
+    lateinit var smbClient: SmbClient
+        private set
+
+    lateinit var webDavClient: WebDavClient
+        private set
+
+    lateinit var mediaOkHttpClient: okhttp3.OkHttpClient
+        private set
+
     val baseOkHttpClient: okhttp3.OkHttpClient by lazy {
         okhttp3.OkHttpClient.Builder()
             .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
@@ -91,7 +112,30 @@ object AppGraph {
     fun createPlaybackFacade(controller: MediaController, scope: CoroutineScope) = PlaybackControllerFacade(
         player = Media3PlayerPort(controller),
         queueCommands = PlaybackQueueRuntimeCommands(directApi::track),
-        lyricsRepository = MusicRepositoryLyricsRepository(musicRepository),
+        lyricsRepository = CompositeLyricsRepository(
+            fallback = MusicRepositoryLyricsRepository(musicRepository),
+            trackLookup = { id ->
+                val queueItem = com.kutv.music.player.PlaybackQueueRuntime.currentSnapshot().queue
+                    .firstOrNull { it.id == id }
+                if (queueItem != null) {
+                    com.kutv.music.core.model.Track(
+                        id = queueItem.id,
+                        title = queueItem.title,
+                        artists = queueItem.artists,
+                        album = queueItem.album,
+                        artworkUri = queueItem.artworkUrl,
+                        durationMs = queueItem.durationMs,
+                        qualities = queueItem.qualities,
+                        source = queueItem.source,
+                    )
+                } else {
+                    directApi.track(id)
+                }
+            },
+            webDavAccountStore = webDavAccountStore,
+            webDavClient = webDavClient,
+            metadataLyricsSearch = directApi::searchLyricsByMetadata,
+        ),
         scope = scope,
         errorStore = PlaybackErrorRuntime.store,
         queueHash = { id ->
@@ -185,7 +229,25 @@ object AppGraph {
                 libraryDomain = libraryDomain,
             )
             settingsRepository = TvSettingsRepository(SharedPreferencesDirectKeyValueStore(appContext))
-            playbackResolver = KugouDirectPlaybackResolver(directApi) { settingsRepository.get().defaultQuality }
+            webDavAccountStore = EncryptedWebDavAccountStore(appContext)
+            smbClient = SmbClient()
+            mediaOkHttpClient = baseOkHttpClient.newBuilder()
+                .addNetworkInterceptor(WebDavOriginAuthInterceptor(webDavAccountStore::list))
+                .build()
+            webDavClient = WebDavClient(mediaOkHttpClient, smbClient)
+            Coil.setImageLoader(
+                ImageLoader.Builder(appContext)
+                    .okHttpClient(mediaOkHttpClient)
+                    .components {
+                        add(SmbArtworkFetcher.Factory(webDavAccountStore, smbClient))
+                    }
+                    .build(),
+            )
+            playbackResolver = KugouDirectPlaybackResolver(
+                api = directApi,
+                preferredQuality = { settingsRepository.get().defaultQuality },
+                webDavAccountStore = webDavAccountStore,
+            )
             playbackResumeStore = EncryptedPlaybackResumeStore(appContext)
             initialized = true
         }

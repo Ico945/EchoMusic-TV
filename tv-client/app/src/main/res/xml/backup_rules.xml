@@ -3,6 +3,10 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="kutv_session.xml" />
     <exclude domain="sharedpref" path="kutv_session.xml.tmp" />
+    <exclude domain="sharedpref" path="kutv_kugou_credentials.xml" />
+    <exclude domain="sharedpref" path="kutv_kugou_credentials.xml.tmp" />
+    <exclude domain="sharedpref" path="kutv_webdav_accounts.xml" />
+    <exclude domain="sharedpref" path="kutv_webdav_accounts.xml.tmp" />
     <exclude domain="sharedpref" path="kutv_playback_resume.xml" />
     <exclude domain="sharedpref" path="kutv_playback_resume.xml.tmp" />
 </full-backup-content>

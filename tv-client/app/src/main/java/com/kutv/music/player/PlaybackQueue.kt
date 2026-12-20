@@ -82,6 +82,10 @@ object QueueMetadataKeys {
     const val SOURCE_QUALITY = "kutv.source.quality"
     const val SOURCE_LOCAL = "local"
     const val SOURCE_KUGOU = "kugou"
+    const val SOURCE_IS_CLOUD = "kutv.source.isCloud"
+    const val SOURCE_WEBDAV = "webdav"
+    const val SOURCE_ACCOUNT_ID = "kutv.source.accountId"
+    const val SOURCE_FORMAT = "kutv.source.format"
 }
 
 interface QueueTrackResolver {

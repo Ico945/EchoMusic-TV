@@ -68,6 +68,7 @@ private fun QueueTrack.toProjectionTrack() = Track(
     source = when (val value = source) {
         is PlaybackSource.Local -> PlaybackSource.Local("")
         is PlaybackSource.Kugou -> value.copy(hash = "")
+        is PlaybackSource.WebDav -> value.copy(remotePath = "", lrcPath = null)
     },
 )
 
@@ -166,6 +167,13 @@ class Media3PlayerPort(
                 albumId = extras.getString(QueueMetadataKeys.SOURCE_ALBUM_ID),
                 lyricId = extras.getString(QueueMetadataKeys.SOURCE_LYRIC_ID),
                 preferredQuality = extras.getString(QueueMetadataKeys.SOURCE_QUALITY).orEmpty().ifBlank { quality },
+                isCloud = extras.getBoolean(QueueMetadataKeys.SOURCE_IS_CLOUD, false),
+            )
+            QueueMetadataKeys.SOURCE_WEBDAV -> PlaybackSource.WebDav(
+                accountId = extras.getString(QueueMetadataKeys.SOURCE_ACCOUNT_ID).orEmpty(),
+                remotePath = "",
+                lrcPath = null,
+                format = extras.getString(QueueMetadataKeys.SOURCE_FORMAT).orEmpty().ifBlank { quality },
             )
             else -> PlaybackSource.Kugou(trackId = mediaId, hash = "", preferredQuality = quality)
         }

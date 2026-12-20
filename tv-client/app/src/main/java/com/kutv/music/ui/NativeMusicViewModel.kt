@@ -62,6 +62,8 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
     val auth get() = AppGraph.authUseCases
     val session get() = AppGraph.sessionManager.state
     val settings get() = AppGraph.settingsRepository
+    val webDavStore get() = AppGraph.webDavAccountStore
+    val webDavClient get() = AppGraph.webDavClient
 
     private val connected = MutableStateFlow<PlaybackControllerFacade?>(null)
     val playback = connected.asStateFlow()
@@ -362,6 +364,7 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
 
     fun notifyUser(text: String) { feedback.value = text }
     fun boundTrack(id: String): Track? = AppGraph.directApi.track(id)
+    fun rememberTracks(tracks: List<Track>) { AppGraph.directApi.rememberTracks(tracks) }
 
     private val videoMatches = android.util.LruCache<String, String>(96)
 

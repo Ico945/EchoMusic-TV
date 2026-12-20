@@ -133,7 +133,11 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
         SongActions(
             favorites = liked.orEmpty(),
             favorite = { track ->
-                if (user == null) openLogin() else model.toggleFavorite(track, user)
+                when {
+                    track.source is PlaybackSource.WebDav -> model.notifyUser("网盘歌曲暂不支持添加到酷狗红心收藏")
+                    user == null -> openLogin()
+                    else -> model.toggleFavorite(track, user)
+                }
             },
             mv = { track -> if (!track.mvId.isNullOrBlank()) video = track },
             enqueue = { track ->

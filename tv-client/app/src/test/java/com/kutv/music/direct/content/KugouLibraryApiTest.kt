@@ -273,8 +273,9 @@ class KugouLibraryApiTest {
         assertEquals(256, p.length)
         assertTrue(p == p.uppercase())
 
-        val body = request.body as String
-        assertNotNull(Base64.getDecoder().decode(body))
+        val body = request.body as ByteArray
+        assertTrue(body.isNotEmpty())
+        assertEquals(com.kutv.music.direct.KugouSignMode.NONE, request.signMode)
     }
 
     @Test
@@ -286,8 +287,9 @@ class KugouLibraryApiTest {
         assertEquals("/v1/del_files", request.path)
         assertEquals(1_700_000_000L, request.query["clienttime"])
         assertTrue((request.query["p"] as String).isNotBlank())
-        val body = request.body as String
-        assertNotNull(Base64.getDecoder().decode(body))
+        val body = request.body as ByteArray
+        assertTrue(body.isNotEmpty())
+        assertEquals(com.kutv.music.direct.KugouSignMode.NONE, request.signMode)
     }
 
     @Test

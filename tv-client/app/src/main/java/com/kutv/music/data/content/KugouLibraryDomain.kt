@@ -20,6 +20,7 @@ import com.kutv.music.direct.KugouNetworkException
 import com.kutv.music.direct.KugouTrackMapper
 import com.kutv.music.direct.content.KugouLibraryApi
 import com.kutv.music.direct.content.LibraryMapper
+import com.kutv.music.webdav.WebDavMediaTypes
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -264,7 +265,73 @@ class KugouLibraryDomain(
 
     private fun rememberTracksFor(section: LibrarySection, raw: JSONObject?) {
         if (raw == null || section !in SONG_SECTIONS) return
-        rememberTracks(KugouTrackMapper.extractTracks(raw))
+        if (section == LibrarySection.CLOUD) {
+            rememberTracks(parseCloudTracks(raw))
+        } else {
+            rememberTracks(KugouTrackMapper.extractTracks(raw))
+        }
+    }
+
+    private fun parseCloudTracks(raw: JSONObject): List<Track> {
+        val data = raw.optJSONObject("data") ?: raw
+        val array = sequenceOf("list", "files", "info", "songs", "data")
+            .mapNotNull { data.optJSONArray(it) ?: raw.optJSONArray(it) }
+            .firstOrNull() ?: return emptyList()
+        return buildList {
+            repeat(array.length()) { index ->
+                val item = array.optJSONObject(index) ?: return@repeat
+                val hash = listOf("hash", "hash_128", "FileHash", "fileHash")
+                    .firstNotNullOfOrNull { key -> item.optString(key).trim().takeIf(String::isNotEmpty) }
+                    ?: return@repeat
+                val rawId = listOf("album_audio_id", "audio_id", "mixsongid", "kv_id", "fileid", "file_id", "id", "hash")
+                    .firstNotNullOfOrNull { key -> item.opt(key)?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "0" } }
+                    ?: return@repeat
+                val albumAudioId = listOf("album_audio_id", "audio_id", "mixsongid")
+                    .firstNotNullOfOrNull { key -> item.opt(key)?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "0" && it.all(Char::isDigit) } }
+                    ?: rawId.takeIf { it.all(Char::isDigit) }
+                val rawFilename = listOf("filename", "name", "songname", "title")
+                    .firstNotNullOfOrNull { key -> item.optString(key).trim().takeIf(String::isNotEmpty) }
+                    .orEmpty()
+                val (parsedArtist, parsedTitle) = WebDavMediaTypes.parseArtistAndTitle(
+                    fileName = rawFilename.ifBlank { "云盘歌曲" },
+                    fallbackArtist = listOf("author_name", "singername")
+                        .firstNotNullOfOrNull { key -> item.optString(key).trim().takeIf(String::isNotEmpty) }
+                        ?: "酷狗云盘",
+                )
+                val albumId = item.optString("album_id").trim().takeIf { it.isNotEmpty() && it != "0" }
+                val lyricId = item.optString("lyric_id").trim().takeIf { it.isNotEmpty() && it != "0" }
+                val artwork = listOf("img", "pic", "cover")
+                    .firstNotNullOfOrNull { key -> item.optString(key).trim().takeIf(String::isNotEmpty) }
+                    .orEmpty()
+                    .replace("{size}", "400")
+                    .let { if (it.startsWith("http://")) "https://${it.removePrefix("http://")}" else it }
+                val durationMs = item.optLong("timelen", 0L).takeIf { it > 0L }
+                    ?: item.optLong("timelength", 0L).takeIf { it > 0L }
+                    ?: item.optLong("duration", 0L).takeIf { it > 0L }?.let { if (it < 10_000L) it * 1_000L else it }
+                    ?: 0L
+                val source = PlaybackSource.Kugou(
+                    trackId = albumAudioId ?: rawId,
+                    hash = hash,
+                    albumId = albumId,
+                    lyricId = lyricId,
+                    preferredQuality = "auto",
+                    isCloud = true,
+                    cloudName = rawFilename.ifBlank { null },
+                )
+                val cloudTrack = Track(
+                    id = "cloud:$rawId",
+                    title = parsedTitle,
+                    artists = listOf(parsedArtist),
+                    album = item.optString("album_name").trim().ifBlank { "酷狗云盘" },
+                    artworkUri = artwork,
+                    durationMs = durationMs,
+                    qualities = listOf("cloud"),
+                    source = source,
+                )
+                add(cloudTrack)
+                add(cloudTrack.copy(id = rawId))
+            }
+        }
     }
 
     private fun validatedPersonalTracks(raw: JSONObject): List<Track> {

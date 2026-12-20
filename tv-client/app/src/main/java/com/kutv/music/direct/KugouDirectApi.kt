@@ -29,6 +29,8 @@ interface KugouPlaybackGateway {
     suspend fun getSongUrl(hash: String, quality: String): KugouStream
     suspend fun getSongUrl(hash: String, quality: String, albumId: String?): KugouStream =
         getSongUrl(hash, quality)
+    suspend fun getCloudSongUrl(hash: String, albumAudioId: String?, name: String?): KugouStream =
+        throw UnsupportedOperationException("Cloud song url unsupported")
 }
 
 data class KugouHomeFeed(
@@ -227,18 +229,40 @@ class KugouDirectApi(
         val candidates = if (hashCandidates.isNotEmpty()) {
             hashCandidates
         } else {
-            val title = resolvedTrack.title.trim().takeIf { it.isNotBlank() && it != "未命名歌曲" }.orEmpty()
-            val artist = resolvedTrack.artists.firstOrNull { it.isNotBlank() && it != "未知歌手" }?.trim().orEmpty()
-            val keyword = listOf(artist, title).filter(String::isNotBlank).joinToString(" - ")
-            if (keyword.isBlank()) {
-                emptyList()
-            } else {
-                searchLyricCandidates(hash = "", keyword = keyword, durationMs = resolvedTrack.durationMs)
-            }
+            searchCandidatesByMetadata(resolvedTrack.title, resolvedTrack.artists, resolvedTrack.durationMs)
         }
         if (candidates.isEmpty()) return emptyList()
 
         val preferredLyricId = source.lyricId?.trim()?.takeIf { it.isNotBlank() && it != "0" }
+        return fetchBestLyricsFromCandidates(candidates, preferredLyricId)
+    }
+
+    suspend fun searchLyricsByMetadata(
+        title: String,
+        artists: List<String>,
+        durationMs: Long,
+    ): List<TimedLyricLine> {
+        val candidates = searchCandidatesByMetadata(title, artists, durationMs)
+        if (candidates.isEmpty()) return emptyList()
+        return fetchBestLyricsFromCandidates(candidates, preferredLyricId = null)
+    }
+
+    private suspend fun searchCandidatesByMetadata(
+        rawTitle: String,
+        rawArtists: List<String>,
+        durationMs: Long,
+    ): List<JSONObject> {
+        val title = rawTitle.trim().takeIf { it.isNotBlank() && it != "未命名歌曲" }.orEmpty()
+        val artist = rawArtists.firstOrNull { it.isNotBlank() && it != "未知歌手" }?.trim().orEmpty()
+        val keyword = listOf(artist, title).filter(String::isNotBlank).joinToString(" - ")
+        if (keyword.isBlank()) return emptyList()
+        return searchLyricCandidates(hash = "", keyword = keyword, durationMs = durationMs)
+    }
+
+    private suspend fun fetchBestLyricsFromCandidates(
+        candidates: List<JSONObject>,
+        preferredLyricId: String?,
+    ): List<TimedLyricLine> {
         val ordered = if (preferredLyricId == null) {
             candidates
         } else {
@@ -467,6 +491,50 @@ class KugouDirectApi(
         )
     }
 
+    override suspend fun getCloudSongUrl(
+        hash: String,
+        albumAudioId: String?,
+        name: String?,
+    ): KugouStream = withSessionRecovery { credentials ->
+        ensureDeviceRegistered?.invoke()
+        val normalizedHash = hash.lowercase()
+        val key = KugouSigner.signCloudKey(normalizedHash, CLOUD_PID)
+        val response = executor.execute(
+            KugouRequest(
+                method = "GET",
+                baseUrl = GATEWAY,
+                path = "/bsstrackercdngz/v2/query_musicclound_url",
+                query = linkedMapOf(
+                    "userid" to credentials.userId,
+                    "token" to credentials.token,
+                    "hash" to normalizedHash,
+                    "ssa_flag" to "is_fromtrack",
+                    "version" to "20102",
+                    "ssl" to 0,
+                    "album_audio_id" to (albumAudioId?.toLongOrNull() ?: 0L),
+                    "pid" to CLOUD_PID,
+                    "audio_id" to 0,
+                    "kv_id" to 2,
+                    "key" to key,
+                    "bucket" to "musicclound",
+                    "name" to name.orEmpty(),
+                    "with_res_tag" to 0,
+                ),
+                signMode = KugouSignMode.ANDROID,
+                includeCredentials = true,
+            ),
+        )
+        val url = KugouDomainPolicy.normalizeMediaUrl(extractStreamUrl(response.body))
+            ?: throw KugouNetworkException(KugouNetworkErrorKind.DATA)
+        val isFlac = url.substringBefore('?').endsWith(".flac", ignoreCase = true) ||
+            name.orEmpty().endsWith(".flac", ignoreCase = true)
+        KugouStream(
+            url = url,
+            mimeType = if (isFlac) "audio/flac" else "audio/mpeg",
+            quality = "cloud",
+        )
+    }
+
     fun track(trackId: String): Track? = synchronized(bindings) { bindings[trackId] }
 
     fun rememberTracks(tracks: List<Track>): List<Track> = remember(tracks)
@@ -489,6 +557,8 @@ class KugouDirectApi(
                             hash = incSource.hash.ifBlank { oldSource.hash },
                             albumId = incSource.albumId?.takeIf(String::isNotBlank) ?: oldSource.albumId,
                             lyricId = incSource.lyricId?.takeIf { it.isNotBlank() && it != "0" } ?: oldSource.lyricId,
+                            isCloud = incSource.isCloud || oldSource.isCloud,
+                            cloudName = incSource.cloudName ?: oldSource.cloudName,
                         )
                     } else {
                         incSource
@@ -549,6 +619,7 @@ class KugouDirectApi(
         const val MAX_TRACK_BINDINGS = 3000
         const val MAX_LYRIC_CANDIDATE_ATTEMPTS = 3
         const val GATEWAY = "https://gateway.kugou.com"
+        const val CLOUD_PID = 20026
         // Echo's upstream high means Hi-Res; the frozen TV contract uses hires.
         fun normalizePlaybackQuality(value: String) = if (value == "high") "hires" else value
         val PLAYBACK_QUALITIES = setOf("128", "320", "flac", "hires", "super")

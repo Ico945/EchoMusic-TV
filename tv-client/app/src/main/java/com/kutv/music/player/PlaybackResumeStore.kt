@@ -169,6 +169,15 @@ internal object PlaybackResumeCodec {
                 put("albumId", source.albumId ?: JSONObject.NULL)
                 put("lyricId", source.lyricId ?: JSONObject.NULL)
                 put("preferredQuality", source.preferredQuality)
+                if (source.isCloud) put("isCloud", true)
+                source.cloudName?.let { put("cloudName", it) }
+            }
+            is PlaybackSource.WebDav -> JSONObject().apply {
+                put("kind", QueueMetadataKeys.SOURCE_WEBDAV)
+                put("accountId", source.accountId)
+                put("remotePath", source.remotePath)
+                put("lrcPath", source.lrcPath ?: JSONObject.NULL)
+                put("format", source.format)
             }
         })
     }
@@ -185,6 +194,14 @@ internal object PlaybackResumeCodec {
                 albumId = sourceJson.optionalText("albumId", MAX_ID_LENGTH),
                 lyricId = sourceJson.optionalText("lyricId", MAX_ID_LENGTH),
                 preferredQuality = sourceJson.requiredText("preferredQuality", 32),
+                isCloud = sourceJson.optBoolean("isCloud", false),
+                cloudName = sourceJson.optionalText("cloudName", MAX_TEXT_LENGTH),
+            )
+            QueueMetadataKeys.SOURCE_WEBDAV -> PlaybackSource.WebDav(
+                accountId = sourceJson.requiredText("accountId", MAX_ID_LENGTH),
+                remotePath = sourceJson.requiredText("remotePath", MAX_URI_LENGTH),
+                lrcPath = sourceJson.optionalText("lrcPath", MAX_URI_LENGTH),
+                format = sourceJson.optString("format", "").also { require(it.length <= 32) },
             )
             else -> error("Unknown playback source")
         }
@@ -222,6 +239,13 @@ internal object PlaybackResumeCodec {
                     require(source.albumId == null || source.albumId.length <= MAX_ID_LENGTH)
                     require(source.lyricId == null || source.lyricId.length <= MAX_ID_LENGTH)
                     require(source.preferredQuality.isNotBlank() && source.preferredQuality.length <= 32)
+                    require(source.cloudName == null || source.cloudName.length <= MAX_TEXT_LENGTH)
+                }
+                is PlaybackSource.WebDav -> {
+                    require(source.accountId.isNotBlank() && source.accountId.length <= MAX_ID_LENGTH)
+                    require(source.remotePath.isNotBlank() && source.remotePath.length <= MAX_URI_LENGTH)
+                    require(source.lrcPath == null || source.lrcPath.length <= MAX_URI_LENGTH)
+                    require(source.format.length <= 32)
                 }
             }
         }
