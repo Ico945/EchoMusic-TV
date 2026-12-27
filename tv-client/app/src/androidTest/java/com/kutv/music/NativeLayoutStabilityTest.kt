@@ -57,8 +57,8 @@ import com.kutv.music.data.ExperienceMusicRepository
 import com.kutv.music.data.TvContentRepository
 import com.kutv.music.direct.MemoryDirectKeyValueStore
 import com.kutv.music.ui.AppShell
-import com.kutv.music.ui.ArtistLink
-import com.kutv.music.ui.PlayerArtistScreen
+import com.kutv.music.ui.PlayerCollection
+import com.kutv.music.ui.PlayerCollectionScreen
 import com.kutv.music.ui.BrowseDestination
 import com.kutv.music.ui.BrowseFeeds
 import com.kutv.music.ui.ImmersiveKeyDisposition
@@ -748,7 +748,7 @@ class NativeLayoutStabilityTest {
                 return Result.success(PagedResult(listOf(sampleTrack("listed", "作品一"))))
             }
         }
-        showPlayerWithArtists(track, repo) { played = true }
+        showPlayerWithCollections(track, repo) { played = true }
         ui.onNodeWithTag("player-play").assertIsFocused()
         repeat(3) { remote.pressDPadUp() }
         ui.onNodeWithTag("player-artist").assertIsFocused()
@@ -784,7 +784,7 @@ class NativeLayoutStabilityTest {
                 return Result.success(PagedResult(listOf(sampleTrack("second"))))
             }
         }
-        showPlayerWithArtists(track, repo, extraLarge = true) { error("Unexpected playback") }
+        showPlayerWithCollections(track, repo, extraLarge = true) { error("Unexpected playback") }
         ui.onNodeWithTag("player-play").assertIsFocused()
         repeat(3) { remote.pressDPadUp() }
         ui.onNodeWithTag("player-artist").assertIsFocused()
@@ -825,7 +825,7 @@ class NativeLayoutStabilityTest {
                 return Result.success(PagedResult(listOf(sampleTrack("chosen"))))
             }
         }
-        showPlayerWithArtists(track, repo) { error("Unexpected playback") }
+        showPlayerWithCollections(track, repo) { error("Unexpected playback") }
         repeat(3) { remote.pressDPadUp() }
         remote.pressDPadCenter()
         ui.waitUntil(5_000) { ui.onAllNodesWithText("12 首歌曲").fetchSemanticsNodes().isNotEmpty() }
@@ -842,10 +842,122 @@ class NativeLayoutStabilityTest {
         ui.onNodeWithTag("player-artist").assertIsFocused()
     }
 
-    private fun showPlayerWithArtists(
+    @Test
+    fun playerAlbumUsesIdRestoresFocusAndStillReachesLyrics() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val track = sampleTrack().copy(source = PlaybackSource.Kugou("s1", "fixture", albumId = "17"))
+        var played = false
+        val repo = object : TvContentRepository by stubContentRepository() {
+            override suspend fun search(query: String, category: SearchCategory, cursor: String?) =
+                error("Album id must bypass search")
+
+            override suspend fun albumTracks(id: String, cursor: String?): Result<PagedResult<Track>> {
+                assertEquals("17", id)
+                return Result.success(PagedResult(listOf(track, sampleTrack("s2", "第二首"))))
+            }
+        }
+        showPlayerWithCollections(track, repo, extraLarge = true, lyrics = sampleLyrics()) { played = true }
+        repeat(3) { remote.pressDPadUp() }
+        ui.onNodeWithTag("player-artist").assertIsFocused()
+        remote.pressDPadRight()
+        ui.onNodeWithTag("player-album").assertIsFocused()
+        remote.pressDPadDown()
+        remote.pressDPadUp()
+        ui.onNodeWithTag("player-album").assertIsFocused()
+        remote.pressDPadLeft()
+        ui.onNodeWithTag("player-artist").assertIsFocused()
+        remote.pressDPadRight()
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("track-s1").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("player-album-screen").assertExists()
+        ui.onNodeWithTag("track-s1").assertIsFocused()
+        remote.pressDPadDown()
+        ui.onNodeWithTag("track-s2").assertIsFocused()
+        remote.pressBack()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-album-screen").fetchSemanticsNodes().isEmpty() }
+        ui.onNodeWithTag("player-album").assertIsFocused()
+        remote.pressDPadRight()
+        ui.onNodeWithTag("player-lyrics").assertIsFocused()
+        assertTrue(!played)
+    }
+
+    @Test
+    fun albumWithoutAnArtistStillOpensAndLoadsItsTitle() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val track = sampleTrack().copy(
+            artists = emptyList(), album = "", source = PlaybackSource.Kugou("s1", "fixture", albumId = "15"),
+        )
+        val repo = object : TvContentRepository by stubContentRepository() {
+            override suspend fun detail(kind: ContentKind, id: String): Result<ContentDetail> {
+                assertEquals(ContentKind.ALBUM, kind)
+                assertEquals("15", id)
+                return Result.success(AlbumDetail(id, "从详情补全的专辑"))
+            }
+
+            override suspend fun albumTracks(id: String, cursor: String?) =
+                Result.success(PagedResult(listOf(sampleTrack("song"))))
+        }
+        showPlayerWithCollections(track, repo) { error("Unexpected playback") }
+        ui.onNodeWithTag("player-artist").assertDoesNotExist()
+        repeat(3) { remote.pressDPadUp() }
+        ui.onNodeWithTag("player-album").assertIsFocused()
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("从详情补全的专辑").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("track-song").assertIsFocused()
+        remote.pressBack()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-album-screen").fetchSemanticsNodes().isEmpty() }
+        ui.onNodeWithTag("player-album").assertIsFocused()
+        repeat(3) { remote.pressDPadDown() }
+        ui.onNodeWithTag("player-play").assertIsFocused()
+    }
+
+    @Test
+    fun albumWithoutIdOffersEditionsAndRestoresTheSelectedOne() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val track = sampleTrack().copy(artists = listOf("乐队"), album = "同名专辑")
+        var searches = 0
+        val repo = object : TvContentRepository by stubContentRepository() {
+            override suspend fun search(query: String, category: SearchCategory, cursor: String?): Result<PagedResult<ContentCard>> {
+                assertEquals("同名专辑", query)
+                assertEquals(SearchCategory.ALBUM, category)
+                searches++
+                return Result.success(PagedResult(listOf(
+                    ContentCard("album:11", query, ContentKind.ALBUM, subtitle = "甲歌手"),
+                    ContentCard("album:12", query, ContentKind.ALBUM, subtitle = "乙歌手"),
+                )))
+            }
+
+            override suspend fun albumTracks(id: String, cursor: String?): Result<PagedResult<Track>> {
+                assertEquals("12", id)
+                return Result.success(PagedResult(listOf(sampleTrack("edition"))))
+            }
+        }
+        showPlayerWithCollections(track, repo) { error("Unexpected playback") }
+        repeat(3) { remote.pressDPadUp() }
+        remote.pressDPadRight()
+        ui.onNodeWithTag("player-album").assertIsFocused()
+        assertEquals(0, searches)
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("甲歌手").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("甲歌手").assertIsFocused()
+        remote.pressDPadRight()
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("track-edition").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("track-edition").assertIsFocused()
+        remote.pressBack()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("乙歌手").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("乙歌手").assertIsFocused()
+        assertEquals(1, searches)
+        remote.pressBack()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-album-screen").fetchSemanticsNodes().isEmpty() }
+        ui.onNodeWithTag("player-album").assertIsFocused()
+    }
+
+    private fun showPlayerWithCollections(
         track: Track,
         repo: TvContentRepository,
         extraLarge: Boolean = false,
+        lyrics: List<TimedLyricLine> = emptyList(),
         onPlay: () -> Unit,
     ) {
         ui.setContent {
@@ -856,18 +968,18 @@ class NativeLayoutStabilityTest {
                     androidx.compose.ui.platform.LocalDensity provides scaled,
                     LocalSongActions provides SongActions(emptySet(), {}, {}, {}),
                 ) {
-                    var links by remember { mutableStateOf(emptyList<ArtistLink>()) }
+                    var collection by remember { mutableStateOf<PlayerCollection?>(null) }
                     NowPlayingScreen(
                         player = PlayerSnapshot(currentTrack = track, queue = listOf(track), queueIndex = 0,
-                            durationMs = track.durationMs, quality = "320"),
+                            durationMs = track.durationMs, quality = "320", lyrics = lyrics),
                         track = track, seek = {}, toggle = onPlay, previous = {}, next = {}, mode = {},
-                        select = {}, media = { false }, suspended = links.isNotEmpty(), close = {},
-                        onOpenArtists = { links = it },
+                        select = {}, media = { false }, suspended = collection != null, close = {},
+                        onOpenCollection = { collection = it },
                     )
-                    if (links.isNotEmpty()) {
-                        PlayerArtistScreen(
-                            artists = links, repo = repo, onPlay = { _, _, _ -> onPlay() },
-                            onPlayAll = { _, _ -> onPlay() }, toast = null, close = { links = emptyList() },
+                    collection?.let { target ->
+                        PlayerCollectionScreen(
+                            collection = target, repo = repo, onPlay = { _, _, _ -> onPlay() },
+                            onPlayAll = { _, _ -> onPlay() }, toast = null, close = { collection = null },
                         )
                     }
                 }

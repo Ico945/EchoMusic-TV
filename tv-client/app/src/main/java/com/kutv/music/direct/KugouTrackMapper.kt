@@ -61,9 +61,9 @@ object KugouTrackMapper {
         val albumId = firstString(raw, "album_id", "albumid", "AlbumID", "AlbumId")
             ?: base?.let { firstString(it, "album_id", "albumid") }
             ?: albumInfo?.let { firstString(it, "album_id", "albumid") }
-        val album = (firstString(raw, "album_name", "album", "AlbumName")
-            ?: base?.let { firstString(it, "album_name", "album") }
-            ?: albumInfo?.let { firstString(it, "album_name", "album") })
+        val album = (firstString(raw, "album_name", "album", "AlbumName", "albumname")
+            ?: base?.let { firstString(it, "album_name", "album", "albumname") }
+            ?: albumInfo?.let { firstString(it, "album_name", "album", "albumname") })
             .orEmpty()
         val durationMs = durationMillis(raw).takeIf { it > 0 }
             ?: audio?.let(::durationMillis)

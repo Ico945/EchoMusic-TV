@@ -105,11 +105,11 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
     var loginOrigin by remember { mutableStateOf<FocusRequester?>(null) }
     var restoreLogin by remember { mutableStateOf(false) }
     var playerOrigin by remember { mutableStateOf<FocusRequester?>(null) }
-    var artistLinks by remember { mutableStateOf(emptyList<ArtistLink>()) }
+    var playerCollection by remember { mutableStateOf<PlayerCollection?>(null) }
     LaunchedEffect(model) {
         model.playerRequests.collect {
             if (!playerVisible) playerOrigin = focus.current
-            artistLinks = emptyList()
+            playerCollection = null
             playerVisible = true
         }
     }
@@ -339,7 +339,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
         }
         LaunchedEffect(current?.id, facade) {
             if (facade != null && current == null && playerVisible) {
-                artistLinks = emptyList()
+                playerCollection = null
                 playerVisible = false
                 focus.top()
             }
@@ -364,9 +364,9 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                 },
                 select = { item -> model.command { selectQueueItem(item.id) } },
                 media = model::handleMedia,
-                suspended = loginVisible || video != null || artistLinks.isNotEmpty(),
-                onOpenArtists = { artistLinks = it },
-                externalToast = if (video == null && !loginVisible && artistLinks.isEmpty()) banner else null,
+                suspended = loginVisible || video != null || playerCollection != null,
+                onOpenCollection = { playerCollection = it },
+                externalToast = if (video == null && !loginVisible && playerCollection == null) banner else null,
                 fallbackArtworkUri = current.artworkUri,
                 positionFlow = facade?.positionMs,
                 seekTo = { trackId, targetMs -> model.command { seekTo(trackId, targetMs) } },
@@ -386,14 +386,14 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                     restoreDock = true
                 },
             )
-            if (artistLinks.isNotEmpty()) {
-                PlayerArtistScreen(
-                    artists = artistLinks,
+            playerCollection?.let { collection ->
+                PlayerCollectionScreen(
+                    collection = collection,
                     repo = model.content,
                     onPlay = playTrack,
                     onPlayAll = playQueue,
                     toast = if (video == null && !loginVisible) banner else null,
-                    close = { artistLinks = emptyList() },
+                    close = { playerCollection = null },
                 )
             }
         }
@@ -417,6 +417,10 @@ internal fun mergeNowPlayingTrack(current: Track, bound: Track?): Track =
         artworkUri = bound.artworkUri.ifBlank { current.artworkUri },
         artistIds = current.artistIds + bound.artistIds,
         album = bound.album.ifBlank { current.album },
+        // A sparse catalog refresh must not drop the album of the queued recording.
+        source = if (bound.source is PlaybackSource.Kugou && current.source is PlaybackSource.Kugou &&
+            bound.source.albumId.albumIdOrNull() == null && current.source.albumId.albumIdOrNull() != null
+        ) bound.source.copy(albumId = current.source.albumId) else bound.source,
         qualities = current.qualities.ifEmpty { bound.qualities },
     )
 

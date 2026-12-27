@@ -226,6 +226,7 @@ class NativeEntryTest {
         val song = local[1].copy(
             id = "local-artist-navigation",
             artists = listOf(name),
+            album = "叶惠美",
             artistIds = mapOf(name to credit.artistIds.getValue(name)),
         )
         val queue = listOf(song, local[2])
@@ -240,19 +241,24 @@ class NativeEntryTest {
             remote.pressDPadCenter()
             ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-play").fetchSemanticsNodes().isNotEmpty() }
             repeat(3) { remote.pressDPadUp() }
-            ui.onNodeWithTag("player-artist").assertIsFocused()
-            remote.pressDPadCenter()
-            ui.waitUntil(15_000) {
-                ui.onAllNodes(isFocused()).fetchSemanticsNodes().any {
-                    it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)
-                        ?.startsWith("track-") == true
+            fun visitCollection(button: String) {
+                ui.onNodeWithTag(button).assertIsFocused()
+                remote.pressDPadCenter()
+                ui.waitUntil(15_000) {
+                    ui.onAllNodes(isFocused()).fetchSemanticsNodes().any {
+                        it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)
+                            ?.startsWith("track-") == true
+                    }
                 }
+                ui.onNodeWithTag("$button-screen").assertExists()
+                ui.onNodeWithText("返回播放").assertExists()
+                remote.pressBack()
+                ui.waitUntil(5_000) { ui.onAllNodesWithTag("$button-screen").fetchSemanticsNodes().isEmpty() }
+                ui.onNodeWithTag(button).assertIsFocused()
             }
-            ui.onNodeWithTag("player-artist-screen").assertExists()
-            ui.onNodeWithText("返回播放").assertExists()
-            remote.pressBack()
-            ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-artist-screen").fetchSemanticsNodes().isEmpty() }
-            ui.onNodeWithTag("player-artist").assertIsFocused()
+            visitCollection("player-artist")
+            remote.pressDPadRight()
+            visitCollection("player-album")
             remote.pressBack()
             ui.onNodeWithTag("mini-player").assertIsFocused()
             assertFalse(state.value.isPlaying)

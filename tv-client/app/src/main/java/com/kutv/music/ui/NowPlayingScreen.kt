@@ -128,7 +128,7 @@ internal fun NowPlayingScreen(
     removeQueueItem: (Track) -> Unit = {},
     clearPendingQueue: () -> Unit = {},
     onRetryLyrics: () -> Unit = {},
-    onOpenArtists: ((List<ArtistLink>) -> Unit)? = null,
+    onOpenCollection: ((PlayerCollection) -> Unit)? = null,
 ) {
     val actions = LocalSongActions.current
     var hidden by remember { mutableStateOf(false) }
@@ -140,9 +140,16 @@ internal fun NowPlayingScreen(
     val slider = remember { FocusRequester() }
     val buttons = remember { List(5) { FocusRequester() } }
     val artistButton = remember { FocusRequester() }
+    val albumButton = remember { FocusRequester() }
     val artists = remember(track) { track.artistLinks() }
-    val canOpenArtist = onOpenArtists != null && artists.isNotEmpty()
-    val aboveOptions = if (canOpenArtist) artistButton else FocusRequester.Cancel
+    val canOpenArtist = onOpenCollection != null && artists.isNotEmpty()
+    val album = remember(track) { track.albumLink() }.takeIf { onOpenCollection != null }
+    val aboveQuality = when {
+        canOpenArtist -> artistButton
+        album != null -> albumButton
+        else -> FocusRequester.Cancel
+    }
+    val aboveTimer = if (album != null) albumButton else aboveQuality
     val qualityButton = remember { FocusRequester() }
     val timerButton = remember { FocusRequester() }
     var last by remember { mutableStateOf(play) }
@@ -239,9 +246,9 @@ internal fun NowPlayingScreen(
     }
 
     FullscreenLayer(back, keepScreenOn = true) {
-        LaunchedEffect(track.mvId, canOpenArtist) {
+        LaunchedEffect(track.mvId, canOpenArtist, album != null) {
             val lostButton = (track.mvId.isNullOrBlank() && last == buttons[4]) ||
-                (!canOpenArtist && last == artistButton)
+                (!canOpenArtist && last == artistButton) || (album == null && last == albumButton)
             if (!hidden && !queue && !suspended && lostButton) {
                 if (!runCatching { play.requestFocus() }.getOrDefault(false)) {
                     withFrameNanos { }
@@ -483,23 +490,54 @@ internal fun NowPlayingScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (canOpenArtist) {
-                                ArtistByline(
-                                    names = artists.joinToString(" · ") { it.name },
-                                    album = track.album,
-                                    modifier = Modifier.anchor(artistButton)
-                                        .focusProperties {
-                                            canFocus = !hidden && !queue
-                                            up = FocusRequester.Cancel
-                                            down = qualityButton
-                                            left = FocusRequester.Cancel
+                            if (canOpenArtist || album != null) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(TvSpace.XS, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (canOpenArtist) {
+                                        PlayerBylineLink(
+                                            title = artists.joinToString(" · ") { it.name },
+                                            isAlbum = false,
+                                            modifier = Modifier.weight(1f, fill = false).anchor(artistButton)
+                                                .focusProperties {
+                                                    canFocus = !hidden && !queue
+                                                    up = FocusRequester.Cancel
+                                                    down = qualityButton
+                                                    left = FocusRequester.Cancel
+                                                    if (album != null) right = albumButton
+                                                }
+                                                .let { if (album == null) it.routeRightToLyrics() else it },
+                                        ) {
+                                            restoreTarget = artistButton
+                                            onOpenCollection?.invoke(PlayerCollection.Artists(artists))
                                         }
-                                        .routeRightToLyrics(),
-                                    onClick = {
-                                        restoreTarget = artistButton
-                                        onOpenArtists?.invoke(artists)
-                                    },
-                                )
+                                    }
+                                    if (album != null) {
+                                        PlayerBylineLink(
+                                            title = album.name.ifBlank { "查看专辑" },
+                                            isAlbum = true,
+                                            modifier = Modifier.weight(1f, fill = false).anchor(albumButton)
+                                                .focusProperties {
+                                                    canFocus = !hidden && !queue
+                                                    up = FocusRequester.Cancel
+                                                    down = if (canOpenArtist) timerButton else qualityButton
+                                                    left = if (canOpenArtist) artistButton else FocusRequester.Cancel
+                                                }
+                                                .routeRightToLyrics(),
+                                        ) {
+                                            restoreTarget = albumButton
+                                            onOpenCollection?.invoke(album)
+                                        }
+                                    } else if (track.album.isNotBlank()) {
+                                        Text(
+                                            track.album, Modifier.widthIn(max = 148.dp), color = glass.secondary,
+                                            fontSize = TvType.Title, lineHeight = TvType.TitleLine,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             } else {
                                 Text(
                                     text = listOf(track.artists.joinToString(" · "), track.album)
@@ -573,7 +611,7 @@ internal fun NowPlayingScreen(
                                     },
                                     modifier = Modifier.heightIn(min = 30.dp).anchor(qualityButton)
                                         .focusProperties {
-                                            up = aboveOptions
+                                            up = aboveQuality
                                             left = FocusRequester.Cancel
                                             down = slider
                                         },
@@ -604,7 +642,7 @@ internal fun NowPlayingScreen(
                                     },
                                     modifier = Modifier.heightIn(min = 30.dp).anchor(timerButton)
                                         .focusProperties {
-                                            up = aboveOptions
+                                            up = aboveTimer
                                             down = slider
                                         }
                                         .let { m ->
@@ -630,7 +668,7 @@ internal fun NowPlayingScreen(
                                         },
                                         modifier = Modifier.heightIn(min = 30.dp).anchor(buttons[4])
                                             .focusProperties {
-                                                up = aboveOptions
+                                                up = aboveTimer
                                                 down = slider
                                             }
                                             .routeRightToLyrics(),

@@ -170,7 +170,11 @@ internal fun CollectionGrid(
             MediaPosterCard(
                 title = card.title,
                 imageUrl = card.artworkUrl,
-                subtitle = if (card.kind == ContentKind.ARTIST) card.subtitle.ifBlank { "歌手" } else null,
+                subtitle = when (card.kind) {
+                    ContentKind.ARTIST -> card.subtitle.ifBlank { "歌手" }
+                    ContentKind.ALBUM -> card.subtitle.ifBlank { "专辑" }
+                    else -> null
+                },
                 circularArtwork = card.kind == ContentKind.ARTIST,
                 onClick = { open(card) },
                 modifier = Modifier
@@ -214,7 +218,9 @@ internal fun CollectionDetail(
     ) { tracks, nextCursor, footer ->
         val continuation = nextCursor?.let { TrackPageContinuation(it, loadPage) }
         SongList(
-            title = title,
+            title = if (kind == ContentKind.ALBUM) {
+                headerDetail?.title?.takeIf(String::isNotBlank) ?: title.ifBlank { "专辑" }
+            } else title,
             tracks = tracks,
             footer = footer,
             onPlayAll = if (onPlayAll != null && tracks.isNotEmpty()) ({ onPlayAll(tracks, continuation) }) else null,
