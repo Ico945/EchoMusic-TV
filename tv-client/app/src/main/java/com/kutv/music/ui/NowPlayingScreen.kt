@@ -128,6 +128,7 @@ internal fun NowPlayingScreen(
     removeQueueItem: (Track) -> Unit = {},
     clearPendingQueue: () -> Unit = {},
     onRetryLyrics: () -> Unit = {},
+    onOpenArtists: ((List<ArtistLink>) -> Unit)? = null,
 ) {
     val actions = LocalSongActions.current
     var hidden by remember { mutableStateOf(false) }
@@ -138,6 +139,10 @@ internal fun NowPlayingScreen(
     val listButton = remember { FocusRequester() }
     val slider = remember { FocusRequester() }
     val buttons = remember { List(5) { FocusRequester() } }
+    val artistButton = remember { FocusRequester() }
+    val artists = remember(track) { track.artistLinks() }
+    val canOpenArtist = onOpenArtists != null && artists.isNotEmpty()
+    val aboveOptions = if (canOpenArtist) artistButton else FocusRequester.Cancel
     val qualityButton = remember { FocusRequester() }
     val timerButton = remember { FocusRequester() }
     var last by remember { mutableStateOf(play) }
@@ -234,8 +239,10 @@ internal fun NowPlayingScreen(
     }
 
     FullscreenLayer(back, keepScreenOn = true) {
-        LaunchedEffect(track.mvId) {
-            if (!hidden && !queue && !suspended && track.mvId.isNullOrBlank() && last == buttons[4]) {
+        LaunchedEffect(track.mvId, canOpenArtist) {
+            val lostButton = (track.mvId.isNullOrBlank() && last == buttons[4]) ||
+                (!canOpenArtist && last == artistButton)
+            if (!hidden && !queue && !suspended && lostButton) {
                 if (!runCatching { play.requestFocus() }.getOrDefault(false)) {
                     withFrameNanos { }
                     runCatching { play.requestFocus() }
@@ -476,19 +483,34 @@ internal fun NowPlayingScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val subtitleMeta = remember(track.artists, track.album) {
-                                listOf(track.artists.joinToString(" · "), track.album)
-                                    .filter(String::isNotBlank)
-                                    .joinToString(" · ")
+                            if (canOpenArtist) {
+                                ArtistByline(
+                                    names = artists.joinToString(" · ") { it.name },
+                                    album = track.album,
+                                    modifier = Modifier.anchor(artistButton)
+                                        .focusProperties {
+                                            canFocus = !hidden && !queue
+                                            up = FocusRequester.Cancel
+                                            down = qualityButton
+                                            left = FocusRequester.Cancel
+                                        }
+                                        .routeRightToLyrics(),
+                                    onClick = {
+                                        restoreTarget = artistButton
+                                        onOpenArtists?.invoke(artists)
+                                    },
+                                )
+                            } else {
+                                Text(
+                                    text = listOf(track.artists.joinToString(" · "), track.album)
+                                        .filter(String::isNotBlank).joinToString(" · "),
+                                    color = glass.secondary,
+                                    fontSize = TvType.Title,
+                                    lineHeight = TvType.TitleLine,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                            Text(
-                                text = subtitleMeta,
-                                color = glass.secondary,
-                                fontSize = TvType.Title,
-                                lineHeight = TvType.TitleLine,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                             val qualityChoices = remember(track.qualities, player.quality) {
                                 val available = track.qualities.filter(String::isNotBlank).distinct()
                                 if (available.isNotEmpty()) available else listOf("128", "320", "flac")
@@ -551,7 +573,7 @@ internal fun NowPlayingScreen(
                                     },
                                     modifier = Modifier.heightIn(min = 30.dp).anchor(qualityButton)
                                         .focusProperties {
-                                            up = FocusRequester.Cancel
+                                            up = aboveOptions
                                             left = FocusRequester.Cancel
                                             down = slider
                                         },
@@ -582,7 +604,7 @@ internal fun NowPlayingScreen(
                                     },
                                     modifier = Modifier.heightIn(min = 30.dp).anchor(timerButton)
                                         .focusProperties {
-                                            up = FocusRequester.Cancel
+                                            up = aboveOptions
                                             down = slider
                                         }
                                         .let { m ->
@@ -608,7 +630,7 @@ internal fun NowPlayingScreen(
                                         },
                                         modifier = Modifier.heightIn(min = 30.dp).anchor(buttons[4])
                                             .focusProperties {
-                                                up = FocusRequester.Cancel
+                                                up = aboveOptions
                                                 down = slider
                                             }
                                             .routeRightToLyrics(),

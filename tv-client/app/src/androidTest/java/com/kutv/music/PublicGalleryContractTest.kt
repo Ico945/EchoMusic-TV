@@ -1,6 +1,8 @@
 package com.kutv.music
 
 import androidx.test.platform.app.InstrumentationRegistry
+import com.kutv.music.core.model.ContentKind
+import com.kutv.music.core.model.SearchCategory
 import com.kutv.music.direct.KugouCrypto
 import com.kutv.music.direct.content.*
 import kotlinx.coroutines.runBlocking
@@ -8,6 +10,20 @@ import org.json.*
 import org.junit.*
 
 class PublicGalleryContractTest {
+    @Test fun singerSearchAndSongCreditsReferToTheSameArtistPage() = runBlocking {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("kutvLiveKugou") == "true")
+        AppGraph.initialize(InstrumentationRegistry.getInstrumentation().targetContext)
+        val repo = AppGraph.tvContentRepository
+        val name = "周杰伦"
+        val artist = repo.search(name, SearchCategory.ARTIST, null).getOrThrow().items.first { it.title == name }
+        val id = artist.id.removePrefix("artist:")
+        val tracks = repo.search(name, SearchCategory.SONG, null).getOrThrow().items
+            .mapNotNull { AppGraph.directApi.track(it.id) }
+        Assert.assertTrue("A song credit should lead to the matching artist", tracks.any { it.artistIds[name] == id })
+        Assert.assertEquals(name, repo.detail(ContentKind.ARTIST, id).getOrThrow().title)
+        Assert.assertTrue(repo.artistTracks(id, null).getOrThrow().items.isNotEmpty())
+    }
+
     @Test fun radioChartAndPlaylistFeedsCarryPlayableMetadata() = runBlocking {
         Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("kutvLiveKugou") == "true")
         AppGraph.initialize(InstrumentationRegistry.getInstrumentation().targetContext)

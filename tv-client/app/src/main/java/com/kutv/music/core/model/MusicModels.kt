@@ -39,6 +39,8 @@ data class Track(
     val qualities: List<String>,
     val source: PlaybackSource,
     val mvId: String? = null,
+    /** KuGou artist IDs keyed by credited name. Some feeds supply names only. */
+    val artistIds: Map<String, String> = emptyMap(),
 )
 
 data class TimedLyricLine(

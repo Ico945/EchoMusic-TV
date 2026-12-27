@@ -575,6 +575,7 @@ class KugouDirectApi(
                         qualities = mergedQualities,
                         source = mergedSource,
                         mvId = incoming.mvId ?: existing.mvId,
+                        artistIds = (existing.artistIds + incoming.artistIds).filterKeys { it in incoming.artists },
                     )
                 }
             }

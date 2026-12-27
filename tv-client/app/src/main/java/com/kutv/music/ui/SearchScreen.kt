@@ -7,6 +7,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +51,7 @@ internal fun RepositorySearchScreen(
     onPlay: (Track, List<Track>, TrackPageContinuation?) -> Unit,
     onPlayAll: (List<Track>, TrackPageContinuation?) -> Unit = { _, _ -> },
     boundTrack: (String) -> Track? = { null },
+    browseRevision: Long = 0,
 ) {
     val context = LocalContext.current
     val historyPrefs = remember { context.getSharedPreferences("search-history", Context.MODE_PRIVATE) }
@@ -70,6 +72,9 @@ internal fun RepositorySearchScreen(
     var collectionArtwork by rememberSaveable { mutableStateOf("") }
     var originCardId by rememberSaveable { mutableStateOf("") }
     var returningFromCollection by rememberSaveable { mutableStateOf(false) }
+    // Retain loaded pages and scroll position while a result's detail page is open.
+    val gridState = key(term, category) { rememberLazyGridState() }
+    var results by remember(term, category) { mutableStateOf<CachedGridSection?>(null) }
     val focus = LocalShellFocus.current
     var editing by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
@@ -79,8 +84,10 @@ internal fun RepositorySearchScreen(
     var lastKey by remember { mutableIntStateOf(0) }
     val ime = LocalSoftwareKeyboardController.current
     var digits by rememberSaveable { mutableStateOf(false) }
-    val hot by produceState(emptyList<String>(), content) {
-        value = content.hotSearch().getOrDefault(emptyList()).take(3)
+    val hot by produceState(emptyList<String>(), content, browseRevision) {
+        content.hotSearch().onSuccess { words ->
+            if (words.isNotEmpty()) value = words.take(3)
+        }
     }
 
     fun searchFor(keyword: String) {
@@ -125,7 +132,11 @@ internal fun RepositorySearchScreen(
     if (collection != null) {
         CollectionDetail(
             repo = content,
-            kind = if (category == SearchCategory.ALBUM) ContentKind.ALBUM else ContentKind.PLAYLIST,
+            kind = when (category) {
+                SearchCategory.ARTIST -> ContentKind.ARTIST
+                SearchCategory.ALBUM -> ContentKind.ALBUM
+                else -> ContentKind.PLAYLIST
+            },
             id = collection!!,
             title = title,
             artworkUrl = collectionArtwork,
@@ -352,6 +363,7 @@ internal fun RepositorySearchScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.XS)) {
                 val categories = listOf(
                     SearchCategory.SONG to "歌曲",
+                    SearchCategory.ARTIST to "歌手",
                     SearchCategory.ALBUM to "专辑",
                     SearchCategory.PLAYLIST to "歌单",
                 )
@@ -464,10 +476,24 @@ internal fun RepositorySearchScreen(
                         }
                     }
                 } else {
-                    val emptyText = if (category == SearchCategory.ALBUM) "未找到相关专辑" else "未找到相关歌单"
-                    PagedContent(load = { content.search(term, category, it) }, id = ContentCard::id) { cards, footer ->
+                    val emptyText = when (category) {
+                        SearchCategory.ARTIST -> "未找到相关歌手"
+                        SearchCategory.ALBUM -> "未找到相关专辑"
+                        else -> "未找到相关歌单"
+                    }
+                    PagedContentWithCursor(
+                        load = { content.search(term, category, it) },
+                        id = ContentCard::id,
+                        initialItems = results?.cards.orEmpty(),
+                        initialCursor = results?.cursor,
+                        initialMore = results?.more ?: true,
+                        onStateChanged = { cards, cursor, more ->
+                            results = CachedGridSection(cards, cursor, more)
+                        },
+                    ) { cards, _, footer ->
                         CollectionGrid(
                             cards = cards,
+                            gridState = gridState,
                             open = { c ->
                                 recordHistory(term)
                                 originCardId = c.id

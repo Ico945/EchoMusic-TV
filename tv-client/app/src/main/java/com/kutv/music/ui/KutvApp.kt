@@ -19,6 +19,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -102,9 +105,11 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
     var loginOrigin by remember { mutableStateOf<FocusRequester?>(null) }
     var restoreLogin by remember { mutableStateOf(false) }
     var playerOrigin by remember { mutableStateOf<FocusRequester?>(null) }
+    var artistLinks by remember { mutableStateOf(emptyList<ArtistLink>()) }
     LaunchedEffect(model) {
         model.playerRequests.collect {
-            playerOrigin = focus.current
+            if (!playerVisible) playerOrigin = focus.current
+            artistLinks = emptyList()
             playerVisible = true
         }
     }
@@ -114,6 +119,22 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
         loginOrigin = focus.current
         loginVisible = true
         exitDeadline = 0L
+    }
+    val playTrack: (Track, List<Track>, TrackPageContinuation?) -> Unit = { track, queueTracks, continuation ->
+        if (account == null && track.source is PlaybackSource.Kugou) {
+            model.notifyUser("请先登录酷狗账号后播放")
+            openLogin()
+        } else {
+            model.play(track, queueTracks, continuation)
+        }
+    }
+    val playQueue: (List<Track>, TrackPageContinuation?) -> Unit = { queueTracks, continuation ->
+        if (account == null && queueTracks.any { it.source is PlaybackSource.Kugou }) {
+            model.notifyUser("请先登录酷狗账号后播放")
+            openLogin()
+        } else {
+            model.playAll(queueTracks, continuation)
+        }
     }
     val dismissLogin = { loginVisible = false; restoreLogin = true }
     LaunchedEffect(session) {
@@ -126,7 +147,12 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
     var video by remember { mutableStateOf<com.kutv.music.core.model.Track?>(null) }
     val user = account?.account?.userId
     val feeds by model.browse.collectAsStateWithLifecycle()
-    LaunchedEffect(data, user) { if (data == DataConnection.READY) model.loadBrowse(user) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, data, user) {
+        if (data == DataConnection.READY) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.observeBrowse(user) }
+        }
+    }
     val liked by model.favoriteKeys.collectAsStateWithLifecycle()
     LaunchedEffect(user) { model.loadFavorites(user) }
     val actions = remember(user, liked, model) {
@@ -240,22 +266,6 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                 DataConnection.FAILED -> RepositoryErrorContent("本机音乐服务初始化失败", model::retryData)
                 DataConnection.READY -> key(account?.account?.userId) {
                     val tabStateHolder = rememberSaveableStateHolder()
-                    val playTrack: (Track, List<Track>, TrackPageContinuation?) -> Unit = { track, queueTracks, continuation ->
-                        if (account == null && track.source is PlaybackSource.Kugou) {
-                            model.notifyUser("请先登录酷狗账号后播放")
-                            openLogin()
-                        } else {
-                            model.play(track, queueTracks, continuation)
-                        }
-                    }
-                    val playQueue: (List<Track>, TrackPageContinuation?) -> Unit = { queueTracks, continuation ->
-                        if (account == null && queueTracks.any { it.source is PlaybackSource.Kugou }) {
-                            model.notifyUser("请先登录酷狗账号后播放")
-                            openLogin()
-                        } else {
-                            model.playAll(queueTracks, continuation)
-                        }
-                    }
                     when (destination) {
                         TopDestination.HOME, TopDestination.DISCOVER -> tabStateHolder.SaveableStateProvider(destination.name) {
                             key(destination) {
@@ -282,7 +292,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                             }
                         }
                         TopDestination.LIBRARY -> tabStateHolder.SaveableStateProvider(destination.name) {
-                            LibraryScreen(model, account?.account, openLogin)
+                            LibraryScreen(model, account?.account, openLogin, feeds.revision)
                         }
                         TopDestination.SEARCH -> RepositorySearchScreen(
                             repository = model.music,
@@ -290,6 +300,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                             onPlay = playTrack,
                             onPlayAll = playQueue,
                             boundTrack = model::boundTrack,
+                            browseRevision = feeds.revision,
                         )
                         TopDestination.SETTINGS -> QualitySettings(
                             settings = model.settings,
@@ -328,6 +339,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
         }
         LaunchedEffect(current?.id, facade) {
             if (facade != null && current == null && playerVisible) {
+                artistLinks = emptyList()
                 playerVisible = false
                 focus.top()
             }
@@ -352,8 +364,9 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                 },
                 select = { item -> model.command { selectQueueItem(item.id) } },
                 media = model::handleMedia,
-                suspended = loginVisible || video != null,
-                externalToast = if (video == null && !loginVisible) banner else null,
+                suspended = loginVisible || video != null || artistLinks.isNotEmpty(),
+                onOpenArtists = { artistLinks = it },
+                externalToast = if (video == null && !loginVisible && artistLinks.isEmpty()) banner else null,
                 fallbackArtworkUri = current.artworkUri,
                 positionFlow = facade?.positionMs,
                 seekTo = { trackId, targetMs -> model.command { seekTo(trackId, targetMs) } },
@@ -373,6 +386,16 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
                     restoreDock = true
                 },
             )
+            if (artistLinks.isNotEmpty()) {
+                PlayerArtistScreen(
+                    artists = artistLinks,
+                    repo = model.content,
+                    onPlay = playTrack,
+                    onPlayAll = playQueue,
+                    toast = if (video == null && !loginVisible) banner else null,
+                    close = { artistLinks = emptyList() },
+                )
+            }
         }
         if (video != null) {
             NativeMvScreen(
@@ -392,6 +415,7 @@ internal fun mergeNowPlayingTrack(current: Track, bound: Track?): Track =
     if (bound == null) current
     else bound.copy(
         artworkUri = bound.artworkUri.ifBlank { current.artworkUri },
+        artistIds = current.artistIds + bound.artistIds,
         album = bound.album.ifBlank { current.album },
         qualities = current.qualities.ifEmpty { bound.qualities },
     )

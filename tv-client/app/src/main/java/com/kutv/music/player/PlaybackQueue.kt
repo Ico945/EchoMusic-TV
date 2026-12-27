@@ -32,12 +32,14 @@ data class QueueTrack(
     val source: PlaybackSource,
     val durationMs: Long = 0L,
     val qualities: List<String> = emptyList(),
+    val artistIds: Map<String, String> = emptyMap(),
 )
 
 internal fun QueueTrack.toDomainTrack() = Track(
     id = id,
     title = title,
     artists = artists,
+    artistIds = artistIds,
     album = album,
     artworkUri = artworkUrl,
     durationMs = durationMs,

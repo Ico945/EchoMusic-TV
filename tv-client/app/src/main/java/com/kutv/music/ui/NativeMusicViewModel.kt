@@ -32,22 +32,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal data class BrowseFeeds(
-    val home: HomeContent? = null,
-    val gallery: ExploreContent? = null,
-    val stations: List<RadioStation> = emptyList(),
-    val playlistCategories: List<PlaylistCategory> = emptyList(),
-    val homeReady: Boolean = false,
-    val galleryReady: Boolean = false,
-    val radioReady: Boolean = false,
-) {
-    val dailyTracks = home?.shelves?.find { it.id == "daily" }?.tracks.orEmpty().distinctBy(Track::id)
-
-    private val playlists = gallery?.newPlaylists.orEmpty().distinctBy { (it.detailId ?: it.id).removePrefix("playlist:") }
-    val heroPlaylist = playlists.firstOrNull()?.takeIf { dailyTracks.isNotEmpty() }
-    val shelfPlaylists = if (heroPlaylist == null) playlists else playlists.drop(1)
-}
-
 internal data class TrackPageContinuation(
     val nextCursor: String?,
     val loadPage: suspend (String) -> Result<PagedResult<Track>>,
@@ -273,52 +257,22 @@ class NativeMusicViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private val feed = MutableStateFlow(BrowseFeeds())
-    internal val browse = feed.asStateFlow()
-    private val categoryPlaylistCache = java.util.concurrent.ConcurrentHashMap<Int, List<ContentCard>>()
-    private var browseJob: kotlinx.coroutines.Job? = null
-    private var browseOwner: String? = null
+    private val feedStore = BrowseFeedStore(
+        scope = viewModelScope,
+        home = { music.home() },
+        gallery = { content.gallery() },
+        categories = { content.playlistCategories() },
+        stations = { content.stations() },
+    )
+    internal val browse = feedStore.state
 
-    internal fun cachedCategoryPlaylists(categoryId: Int): List<ContentCard>? = categoryPlaylistCache[categoryId]
+    internal fun cachedCategoryPlaylists(categoryId: Int) = feedStore.categoryCache[categoryId]
     internal fun cacheCategoryPlaylists(categoryId: Int, cards: List<ContentCard>) {
-        if (cards.isNotEmpty()) categoryPlaylistCache[categoryId] = cards
+        if (cards.isNotEmpty()) feedStore.categoryCache[categoryId] = cards
     }
 
-    fun loadBrowse(user: String?) {
-        if (browseJob != null && browseOwner == user) return
-        browseOwner = user
-        refreshBrowse()
-    }
-
-    fun retryBrowse() = refreshBrowse()
-
-    private fun refreshBrowse() {
-        browseJob?.cancel()
-        categoryPlaylistCache.clear()
-        feed.value = BrowseFeeds()
-        browseJob = viewModelScope.launch {
-            launch {
-                val home = withContext(Dispatchers.IO) { music.home() }.getOrNull()
-                feed.update { it.copy(home = home, homeReady = true) }
-            }
-            launch {
-                val gallery = withContext(Dispatchers.IO) { content.gallery() }.getOrNull()
-                feed.update { it.copy(gallery = gallery, galleryReady = true) }
-            }
-            launch {
-                val all = withContext(Dispatchers.IO) { content.playlistCategories() }.getOrNull().orEmpty()
-                val preferred = listOf("华语", "粤语", "欧美", "轻音乐", "流行", "民谣", "摇滚")
-                val curated = (preferred.mapNotNull { label -> all.find { it.name == label } } + all)
-                    .distinctBy { it.name }
-                    .take(7)
-                feed.update { it.copy(playlistCategories = curated) }
-            }
-            launch {
-                val stations = withContext(Dispatchers.IO) { content.stations() }.getOrNull().orEmpty()
-                feed.update { it.copy(stations = stations, radioReady = true) }
-            }
-        }
-    }
+    internal suspend fun observeBrowse(user: String?) = feedStore.observe(user)
+    fun retryBrowse() { feedStore.retry() }
 
     private var radioJob: kotlinx.coroutines.Job? = null
     fun playStation(station: RadioStation) {

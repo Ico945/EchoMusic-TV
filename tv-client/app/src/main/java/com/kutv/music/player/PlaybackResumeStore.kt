@@ -153,6 +153,9 @@ internal object PlaybackResumeCodec {
         put("id", track.id)
         put("title", track.title)
         put("artists", JSONArray(track.artists))
+        if (track.artistIds.isNotEmpty()) {
+            put("artistIds", JSONArray(track.artists.map { track.artistIds[it].orEmpty() }))
+        }
         put("artworkUrl", track.artworkUrl)
         put("album", track.album)
         put("durationMs", track.durationMs)
@@ -205,10 +208,18 @@ internal object PlaybackResumeCodec {
             )
             else -> error("Unknown playback source")
         }
+        val artists = json.stringList("artists", MAX_ARTISTS, MAX_TEXT_LENGTH)
+        val ids = json.optJSONArray("artistIds")?.takeIf { it.length() == artists.size }
         return QueueTrack(
             id = json.requiredText("id", MAX_ID_LENGTH),
             title = json.boundedText("title", MAX_TEXT_LENGTH),
-            artists = json.stringList("artists", MAX_ARTISTS, MAX_TEXT_LENGTH),
+            artists = artists,
+            artistIds = if (ids == null) emptyMap() else buildMap {
+                artists.forEachIndexed { index, name ->
+                    val id = ids.optString(index).toLongOrNull()
+                    if (id != null && id > 0) put(name, id.toString())
+                }
+            },
             artworkUrl = json.boundedText("artworkUrl", MAX_URI_LENGTH),
             album = json.boundedText("album", MAX_TEXT_LENGTH),
             durationMs = json.getLong("durationMs"),

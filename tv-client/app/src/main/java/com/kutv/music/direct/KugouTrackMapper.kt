@@ -32,16 +32,32 @@ object KugouTrackMapper {
         val rawTitle = (firstString(raw, "songname", "SongName", "audio_name", "title", "filename", "FileName", "name")
             ?: base?.let { firstString(it, "songname", "audio_name", "title", "filename", "name") })
             .orEmpty()
+        val credits = artistCredits(raw, base)
         var artistText = (firstString(raw, "singername", "SingerName", "author_name", "singer")
             ?: base?.let { firstString(it, "singername", "author_name", "singer") }
-            ?: firstAuthorName(raw))
+            ?: credits.keys.joinToString("、"))
             .orEmpty()
         val title = if (artistText.isBlank() && " - " in rawTitle) {
             val (artist, name) = rawTitle.split(" - ", limit = 2)
             artistText = artist.trim()
             name.trim().ifBlank { rawTitle }
         } else rawTitle
-        val artists = artistText.split(Regex("[、,;；/]")).map(String::trim).filter(String::isNotBlank)
+        // Trust structured names for groups such as AC/DC. Keep uncredited collaborators
+        // when only the lead artist has a structured entry.
+        val names = artistText.split(Regex("[、,，;；/]")).map(String::trim).filter(String::isNotBlank)
+        val artists = when {
+            credits.isEmpty() -> names
+            credits.size == 1 && artistText.trim() == credits.keys.first() -> credits.keys.toList()
+            names.size > credits.size && names.containsAll(credits.keys) -> names
+            else -> credits.keys.toList()
+        }.distinct()
+        val artistIds = buildMap {
+            credits.forEach { (name, id) -> if (id != null) put(name, id) }
+            if (credits.isEmpty() && artists.size == 1) {
+                val id = artistId(raw) ?: base?.let(::artistId)
+                if (id != null) put(artists.single(), id)
+            }
+        }
         val albumId = firstString(raw, "album_id", "albumid", "AlbumID", "AlbumId")
             ?: base?.let { firstString(it, "album_id", "albumid") }
             ?: albumInfo?.let { firstString(it, "album_id", "albumid") }
@@ -94,6 +110,7 @@ object KugouTrackMapper {
                 preferredQuality = "auto",
             ),
             mvId = mvId,
+            artistIds = artistIds,
         )
     }
 
@@ -126,13 +143,23 @@ object KugouTrackMapper {
         return null
     }
 
-    private fun firstAuthorName(raw: JSONObject): String? {
-        val authors = raw.optJSONArray("authors") ?: raw.optJSONArray("Singers") ?: return null
-        repeat(authors.length()) { index ->
-            val author = authors.optJSONObject(index) ?: return@repeat
-            firstString(author, "author_name", "AuthorName", "singername", "name")?.let { return it }
+    private fun artistId(item: JSONObject): String? =
+        firstString(item, "author_id", "AuthorId", "singer_id", "singerid", "SingerId")
+            ?.trim()?.toLongOrNull()?.takeIf { it > 0 }?.toString()
+
+    private fun artistCredits(raw: JSONObject, base: JSONObject?): Map<String, String?> {
+        val authors = raw.optJSONArray("authors") ?: raw.optJSONArray("Singers")
+            ?: raw.optJSONArray("singers") ?: base?.optJSONArray("authors") ?: return emptyMap()
+        return buildMap {
+            repeat(authors.length()) { index ->
+                val author = authors.optJSONObject(index) ?: return@repeat
+                val name = firstString(author, "author_name", "AuthorName", "singername", "name")
+                    ?.trim() ?: return@repeat
+                val id = artistId(author) ?: author.optLong("id", 0).takeIf { it > 0 }?.toString()
+                // Ambiguous credits must not force navigation to an arbitrary namesake.
+                put(name, if (containsKey(name) && get(name) != id) null else id)
+            }
         }
-        return null
     }
 
     private fun durationMillis(raw: JSONObject): Long {

@@ -61,6 +61,7 @@ private fun QueueTrack.toProjectionTrack() = Track(
     id = id,
     title = title,
     artists = artists,
+    artistIds = artistIds,
     album = album,
     artworkUri = artworkUrl,
     durationMs = durationMs,

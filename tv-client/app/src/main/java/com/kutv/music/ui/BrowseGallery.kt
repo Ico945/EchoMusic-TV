@@ -88,16 +88,10 @@ internal fun BrowseDestination(
             play = { selected, list -> play(selected, list, null) },
             focusPlayAllFirst = true,
         )
-        Detail.CHART, Detail.ARTIST -> key(id) {
-            val isArtist = detail == Detail.ARTIST
-            val artistDetail by produceState<ContentDetail?>(null, isArtist, id) {
-                if (isArtist) {
-                    value = withContext(Dispatchers.IO) { repo.detail(ContentKind.ARTIST, id) }.getOrNull()
-                }
-            }
+        Detail.CHART -> key(id) {
+            val rankingId = id
             val loadPage: suspend (String?) -> Result<PagedResult<Track>> = { cursor ->
-                if (detail == Detail.CHART) repo.ranking(id, cursor)
-                else repo.artistTracks(id.removePrefix("artist:"), cursor)
+                repo.ranking(rankingId, cursor)
             }
             PagedContentWithCursor(
                 load = loadPage,
@@ -110,42 +104,25 @@ internal fun BrowseDestination(
                     footer = footer,
                     onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks, continuation) }) else null,
                     hasMore = nextCursor != null,
-                    headerDetail = artistDetail,
                     artworkUrl = artwork,
                     play = { selected, list -> play(selected, list, continuation) },
                     focusPlayAllFirst = false,
                 )
             }
         }
-        Detail.PLAYLIST, Detail.ALBUM -> key(detail, id) {
-            val isAlbum = detail == Detail.ALBUM
-            val rawId = id.removePrefix(if (isAlbum) "album:" else "playlist:")
-            val detailKind = if (isAlbum) ContentKind.ALBUM else ContentKind.PLAYLIST
-            val headerDetail by produceState<ContentDetail?>(null, detailKind, rawId) {
-                value = withContext(Dispatchers.IO) { repo.detail(detailKind, rawId) }.getOrNull()
-            }
-            val loadPage: suspend (String?) -> Result<PagedResult<Track>> = { cursor ->
-                if (isAlbum) repo.albumTracks(rawId, cursor)
-                else repo.playlistTracks(rawId, cursor)
-            }
-            PagedContentWithCursor(
-                load = loadPage,
-                id = Track::id,
-            ) { tracks, nextCursor, footer ->
-                val continuation = nextCursor?.let { TrackPageContinuation(it, loadPage) }
-                SongList(
-                    title = title,
-                    tracks = tracks,
-                    footer = footer,
-                    onPlayAll = if (tracks.isNotEmpty()) ({ playAll(tracks, continuation) }) else null,
-                    hasMore = nextCursor != null,
-                    headerDetail = headerDetail,
-                    artworkUrl = artwork,
-                    play = { selected, list -> play(selected, list, continuation) },
-                    focusPlayAllFirst = false,
-                )
-            }
-        }
+        Detail.PLAYLIST, Detail.ALBUM, Detail.ARTIST -> CollectionDetail(
+            repo = repo,
+            kind = when (detail) {
+                Detail.ARTIST -> ContentKind.ARTIST
+                Detail.ALBUM -> ContentKind.ALBUM
+                else -> ContentKind.PLAYLIST
+            },
+            id = id,
+            title = title,
+            artworkUrl = artwork,
+            onPlayAll = playAll,
+            play = play,
+        )
         null -> holder.SaveableStateProvider("gallery") {
             val anchor: (String) -> Modifier = { tag ->
                 Modifier.testTag(tag).then(
@@ -410,23 +387,15 @@ private fun DiscoveryGallery(
     val gallery = feeds.gallery
     val charts = gallery?.rankings.orEmpty()
     val lists = gallery?.newPlaylists.orEmpty()
-    val categories by produceState(feeds.playlistCategories, repo, feeds.playlistCategories) {
-        if (feeds.playlistCategories.isNotEmpty()) {
-            value = feeds.playlistCategories
-            return@produceState
-        }
-        val all = withContext(Dispatchers.IO) { repo.playlistCategories() }.getOrNull().orEmpty()
-        val preferred = listOf("华语", "粤语", "欧美", "轻音乐", "流行", "民谣", "摇滚")
-        value = (preferred.mapNotNull { label -> all.find { it.name == label } } + all).distinctBy { it.name }.take(7)
-    }
+    val categories = feeds.playlistCategories
     var category by rememberSaveable { mutableStateOf<Int?>(null) }
     var categoryAttempt by remember { mutableIntStateOf(0) }
     var failedCategoryId by remember { mutableStateOf<Int?>(null) }
-    val localCache = remember { mutableMapOf<Int, List<ContentCard>>() }
+    val localCache = remember(feeds.revision) { mutableMapOf<Int, List<ContentCard>>() }
     LaunchedEffect(category) {
         if (category == null) failedCategoryId = null
     }
-    val filtered = key(category, lists, categoryAttempt) {
+    val filtered = key(category, feeds.revision, categoryAttempt) {
         val selected = category
         if (selected == null) {
             lists

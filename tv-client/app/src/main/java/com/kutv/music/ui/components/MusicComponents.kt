@@ -155,7 +155,19 @@ fun MediaPosterCard(
                     .clip(artworkShape)
                     .background(glass.surfaceRaised)
             ) {
-                AsyncArtwork(imageUrl, Modifier.fillMaxSize())
+                if (circularArtwork && imageUrl.isNullOrBlank() && title.isNotBlank()) {
+                    val name = title.trim()
+                    Text(
+                        text = name.substring(0, name.offsetByCodePoints(0, 1)).uppercase(),
+                        modifier = Modifier.align(Alignment.Center),
+                        color = glass.accent,
+                        fontSize = 38.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                } else {
+                    AsyncArtwork(imageUrl, Modifier.fillMaxSize())
+                }
                 badge?.let { PreviewBadge(Modifier.padding(TvSpace.XS), it) }
             }
             Spacer(Modifier.height(TvSpace.XS))

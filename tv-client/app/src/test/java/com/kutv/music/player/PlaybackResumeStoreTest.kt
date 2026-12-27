@@ -62,6 +62,7 @@ class PlaybackResumeStoreTest {
                     id = "song-a",
                     title = "Song A",
                     artists = listOf("Artist A", "Artist B"),
+                    artistIds = mapOf("Artist B" to "983"),
                     artworkUrl = "https://imge.kugou.com/a.jpg",
                     album = "Album",
                     source = PlaybackSource.Kugou(

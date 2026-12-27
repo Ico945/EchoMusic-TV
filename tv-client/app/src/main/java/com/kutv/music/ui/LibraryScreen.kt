@@ -170,6 +170,8 @@ internal fun CollectionGrid(
             MediaPosterCard(
                 title = card.title,
                 imageUrl = card.artworkUrl,
+                subtitle = if (card.kind == ContentKind.ARTIST) card.subtitle.ifBlank { "歌手" } else null,
+                circularArtwork = card.kind == ContentKind.ARTIST,
                 onClick = { open(card) },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -192,15 +194,19 @@ internal fun CollectionDetail(
     play: (Track, List<Track>, TrackPageContinuation?) -> Unit,
 ) = key(kind, id) {
     // Cards use typed route ids; repository endpoints take the underlying KuGou id.
-    val rawId = id.removePrefix(if (kind == ContentKind.ALBUM) "album:" else "playlist:")
+    val rawId = id.removePrefix("${kind.name.lowercase()}:")
     val headerDetail by produceState<ContentDetail?>(null, kind, rawId) {
-        if (kind == ContentKind.ALBUM || !rawId.startsWith("library_")) {
+        if (kind != ContentKind.PLAYLIST || !rawId.startsWith("library_")) {
             value = withContext(Dispatchers.IO) { repo.detail(kind, rawId) }.getOrNull()
         }
     }
     val loadPage: suspend (String?) -> Result<PagedResult<Track>> = { cursor ->
-        if (kind == ContentKind.ALBUM) repo.albumTracks(rawId, cursor)
-        else repo.playlistTracks(rawId, cursor)
+        when (kind) {
+            ContentKind.ARTIST -> repo.artistTracks(rawId, cursor)
+            ContentKind.ALBUM -> repo.albumTracks(rawId, cursor)
+            ContentKind.PLAYLIST -> repo.playlistTracks(rawId, cursor)
+            else -> error("Unsupported collection kind: $kind")
+        }
     }
     PagedContentWithCursor(
         load = loadPage,
@@ -273,14 +279,19 @@ private val cloudLibraryTile = LibraryTileSpec(
 
 private val sections = (primaryLibraryTiles + secondaryLibraryTiles + cloudLibraryTile).map { it.section to it.title }
 
-private data class CachedGridSection(
+internal data class CachedGridSection(
     val cards: List<ContentCard>,
     val cursor: String?,
     val more: Boolean,
 )
 
 @Composable
-internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, login: () -> Unit) {
+internal fun LibraryScreen(
+    model: NativeMusicViewModel,
+    account: KugouAccount?,
+    login: () -> Unit,
+    browseRevision: Long,
+) {
     val focus = LocalShellFocus.current
     var section by rememberSaveable { mutableStateOf<LibrarySection?>(null) }
     var webDavOpen by rememberSaveable { mutableStateOf(false) }
@@ -290,7 +301,9 @@ internal fun LibraryScreen(model: NativeMusicViewModel, account: KugouAccount?, 
     var originCardId by rememberSaveable { mutableStateOf("") }
     var returningToGrid by rememberSaveable { mutableStateOf(false) }
     val gridHolder = rememberSaveableStateHolder()
-    val cachedGrids = remember(account?.userId) { mutableStateMapOf<LibrarySection, CachedGridSection>() }
+    val cachedGrids = remember(account?.userId, browseRevision) {
+        mutableStateMapOf<LibrarySection, CachedGridSection>()
+    }
     var returningToSection by remember { mutableStateOf<LibrarySection?>(null) }
     var returningToWebDav by remember { mutableStateOf(false) }
     val active = section

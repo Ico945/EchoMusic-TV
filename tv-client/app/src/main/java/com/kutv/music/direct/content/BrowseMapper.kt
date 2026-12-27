@@ -57,9 +57,13 @@ object BrowseMapper {
         }
         val page = requestedPage?.coerceAtLeast(1) ?: optIntOrNull(data, "page")?.coerceAtLeast(1) ?: 1
         val total = optIntOrNull(data, "total")
+        // A search page can include duplicate artists. Count provider rows before deduplication.
+        val count = if (kind == ContentKind.ARTIST && items.isNotEmpty()) {
+            data.optJSONArray("lists")?.length() ?: items.size
+        } else items.size
         return PagedResult(
             items = items,
-            nextCursor = nextCursor(items.size, page, total),
+            nextCursor = nextCursor(count, page, total),
             total = total,
         )
     }
@@ -177,7 +181,7 @@ object BrowseMapper {
             }
         }
         return grouped.ifEmpty {
-            cardsFromContainers(containersOf(data, "lists", "authors", "info", "singers")) { mapArtistCard(it, idPrefix) }
+            cardsFromContainers(containersOf(data, "lists", "authors", "info", "singers", "list")) { mapArtistCard(it, idPrefix) }
         }.distinctBy { it.id }
     }
 
@@ -233,12 +237,15 @@ object BrowseMapper {
     }
 
     private fun mapArtistCard(item: JSONObject, idPrefix: String): ContentCard? {
-        val rawId = firstString(item, "author_id", "AuthorId", "singer_id", "singerid", "id") ?: return null
+        val rawId = firstString(item, "author_id", "AuthorId", "singer_id", "singerid", "id")
+            ?.trim()?.takeUnless { it == "0" || it.startsWith("-") } ?: return null
+        val name = firstString(item, "author_name", "AuthorName", "singername", "name")?.trim() ?: return null
+        val songs = optIntOrNull(item, "AudioCount", "song_count")?.takeIf { it > 0 }
         return ContentCard(
             id = idPrefix + rawId,
-            title = firstString(item, "author_name", "AuthorName", "singername", "name").orEmpty(),
+            title = name,
             kind = ContentKind.ARTIST,
-            subtitle = "",
+            subtitle = songs?.let { "$it 首歌曲" }.orEmpty(),
             artworkUrl = normalizeImage(firstString(item, "Avatar", "imgurl", "sizable_avatar", "pic", "img", "avatar", "image", "singer_img", "cover", "singerimg")),
         )
     }

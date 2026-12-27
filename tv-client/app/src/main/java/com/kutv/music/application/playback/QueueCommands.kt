@@ -109,6 +109,7 @@ internal fun Track.toQueueTrack(): QueueTrack = QueueTrack(
     id = id,
     title = title,
     artists = artists,
+    artistIds = artistIds,
     artworkUrl = artworkUri,
     album = album,
     source = source,

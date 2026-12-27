@@ -4,8 +4,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.assertIsFocused
@@ -22,6 +21,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import com.kutv.music.core.model.SearchCategory
 import com.kutv.music.data.ExperienceMusicRepository
 import com.kutv.music.player.PlaybackQueueRuntime
 import com.kutv.music.ui.NativeMusicViewModel
@@ -34,6 +34,37 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NativeEntryTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun resumingOnANewLocalDayRefreshesFeedsWithoutRecreatingTheActivity() {
+        val scenario = ui.activityRule.scenario
+        val model = ui.runOnUiThread { ViewModelProvider(ui.activity)[NativeMusicViewModel::class.java] }
+        val feeds = model.browse
+        ui.waitUntil(20_000) { feeds.value.let { it.homeReady && it.galleryReady && it.radioReady } }
+        val first = feeds.value.revision
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        ui.waitForIdle()
+        org.junit.Assert.assertEquals(first, feeds.value.revision)
+
+        // Cross midnight in the test process only, without changing the emulator/system clock.
+        val original = java.util.TimeZone.getDefault()
+        try {
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            val today = java.time.LocalDate.now()
+            val anotherDay = listOf("GMT+14:00", "GMT-12:00").map(java.util.TimeZone::getTimeZone)
+                .first { java.time.LocalDate.now(it.toZoneId()) != today }
+            java.util.TimeZone.setDefault(anotherDay)
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            ui.waitUntil(20_000) { feeds.value.revision > first }
+            org.junit.Assert.assertSame(
+                model, ui.runOnUiThread { ViewModelProvider(ui.activity)[NativeMusicViewModel::class.java] },
+            )
+            ui.onNodeWithTag("top-nav-HOME").assertIsSelected()
+        } finally {
+            java.util.TimeZone.setDefault(original)
+        }
+    }
 
     @Test
     fun returningFromBackgroundAndRecreatingTheActivityRestoresTheSelectedTab() {
@@ -178,6 +209,62 @@ class NativeEntryTest {
     }
 
     @Test
+    fun openLiveArtistFromLocalPlaybackPreservesPausedQueue() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("kutvLiveKugou") == "true")
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val model = ui.runOnUiThread { ViewModelProvider(ui.activity)[NativeMusicViewModel::class.java] }
+        ui.waitUntil(10_000) { model.playback.value != null }
+
+        // Online metadata only. Media3 plays the app's bundled debug fixture.
+        val name = "周杰伦"
+        val uri = "android.resource://${ui.activity.packageName}"
+        val local = runBlocking { ExperienceMusicRepository(uri).newReleases().getOrThrow() }
+        val credit = runBlocking {
+            model.content.search(name, SearchCategory.SONG, null).getOrThrow().items
+                .mapNotNull { model.boundTrack(it.id) }.first { name in it.artistIds }
+        }
+        val song = local[1].copy(
+            id = "local-artist-navigation",
+            artists = listOf(name),
+            artistIds = mapOf(name to credit.artistIds.getValue(name)),
+        )
+        val queue = listOf(song, local[2])
+        AppGraph.directApi.rememberTracks(queue)
+        try {
+            ui.runOnUiThread { model.play(song, queue) }
+            val state = model.playback.value!!.state
+            ui.waitUntil(15_000) { state.value.let { it.currentTrack?.id == song.id && it.isPlaying } }
+            ui.runOnUiThread { model.command { setPlaying(false) && seekTo(song.id, 3000) } }
+            ui.waitUntil(5_000) { !state.value.isPlaying && kotlin.math.abs(state.value.positionMs - 3000) <= 50 }
+            ui.onNodeWithTag("mini-player").performSemanticsAction(SemanticsActions.RequestFocus)
+            remote.pressDPadCenter()
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-play").fetchSemanticsNodes().isNotEmpty() }
+            repeat(3) { remote.pressDPadUp() }
+            ui.onNodeWithTag("player-artist").assertIsFocused()
+            remote.pressDPadCenter()
+            ui.waitUntil(15_000) {
+                ui.onAllNodes(isFocused()).fetchSemanticsNodes().any {
+                    it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)
+                        ?.startsWith("track-") == true
+                }
+            }
+            ui.onNodeWithTag("player-artist-screen").assertExists()
+            ui.onNodeWithText("返回播放").assertExists()
+            remote.pressBack()
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-artist-screen").fetchSemanticsNodes().isEmpty() }
+            ui.onNodeWithTag("player-artist").assertIsFocused()
+            remote.pressBack()
+            ui.onNodeWithTag("mini-player").assertIsFocused()
+            assertFalse(state.value.isPlaying)
+            org.junit.Assert.assertEquals(song.id, state.value.currentTrack?.id)
+            org.junit.Assert.assertEquals(queue.map { it.id }, state.value.queue.map { it.id })
+            org.junit.Assert.assertTrue(kotlin.math.abs(state.value.positionMs - 3000) <= 50)
+        } finally {
+            runBlocking { PlaybackQueueRuntime.clear()?.await() }
+        }
+    }
+
+    @Test
     fun liveHomeVideoRendersAndReturnsToLyrics() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("nativeLiveMv") == "true")
         val model = ui.runOnUiThread { ViewModelProvider(ui.activity)[NativeMusicViewModel::class.java] }
@@ -280,17 +367,30 @@ class NativeEntryTest {
     @Test fun stationCardUsesCurrentAccountOrOpensLogin() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("kutvLiveKugou") == "true")
         val model = ui.runOnUiThread { ViewModelProvider(ui.activity)[NativeMusicViewModel::class.java] }
-        ui.waitUntil(15000) { model.playback.value != null && model.browse.value.stations.isNotEmpty() }
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        // The rows above radio arrive independently and can move it off screen.
+        ui.waitUntil(20_000) {
+            model.playback.value != null && model.browse.value.let {
+                it.homeReady && it.galleryReady && it.stations.isNotEmpty()
+            }
+        }
         val tag = "station-" + model.browse.value.stations.first().id
-        ui.onNodeWithTag("home-feed").performScrollToNode(hasTestTag(tag))
-        ui.onNodeWithTag(tag).performClick()
+        val privateFm = hasTestTag("station-private-fm") and isFocused()
+        val station = hasTestTag(tag) and isFocused()
+        for (row in 1..4) {
+            remote.pressDPadDown()
+            if (ui.onAllNodes(privateFm or station).fetchSemanticsNodes().isNotEmpty()) break
+        }
+        if (ui.onAllNodes(privateFm).fetchSemanticsNodes().isNotEmpty()) remote.pressDPadRight()
+        ui.onNodeWithTag(tag).assertIsFocused()
+        remote.pressDPadCenter()
         if (model.session.value is com.kutv.music.direct.KugouSessionState.LoggedIn) {
             try {
                 ui.waitUntil(18000) { model.playback.value!!.state.value.let { it.isPlaying && it.queue.isNotEmpty() && it.positionMs > 250 } }
             } finally { runBlocking { PlaybackQueueRuntime.clear()?.await() } }
         } else {
             ui.onNode(isDialog()).assertExists()
-            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+            remote.pressBack()
             ui.onNode(isDialog()).assertDoesNotExist()
         }
     }

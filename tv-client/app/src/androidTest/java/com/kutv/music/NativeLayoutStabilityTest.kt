@@ -12,6 +12,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -56,6 +57,8 @@ import com.kutv.music.data.ExperienceMusicRepository
 import com.kutv.music.data.TvContentRepository
 import com.kutv.music.direct.MemoryDirectKeyValueStore
 import com.kutv.music.ui.AppShell
+import com.kutv.music.ui.ArtistLink
+import com.kutv.music.ui.PlayerArtistScreen
 import com.kutv.music.ui.BrowseDestination
 import com.kutv.music.ui.BrowseFeeds
 import com.kutv.music.ui.ImmersiveKeyDisposition
@@ -671,6 +674,209 @@ class NativeLayoutStabilityTest {
     }
 
     @Test
+    fun artistSearchOpensSongsAndReturnsToTheSameCard() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val cards = listOf(
+            ContentCard("artist:1", "艺人甲", ContentKind.ARTIST),
+            ContentCard("artist:2", "艺人乙", ContentKind.ARTIST),
+        )
+        var played = false
+        var requests = 0
+        val repo = object : TvContentRepository by stubContentRepository(hotKeywords = listOf("艺人")) {
+            override suspend fun search(query: String, category: SearchCategory, cursor: String?): Result<PagedResult<ContentCard>> {
+                assertEquals("艺人", query)
+                assertEquals(SearchCategory.ARTIST, category)
+                requests++
+                return Result.success(PagedResult(cards))
+            }
+            override suspend fun artistTracks(id: String, cursor: String?): Result<PagedResult<Track>> {
+                assertEquals("2", id)
+                return Result.success(PagedResult(listOf(sampleTrack("first"))))
+            }
+        }
+        var destination by mutableStateOf(TopDestination.HOME)
+        ui.setContent {
+            LiquidGlassTheme {
+                AppShell(
+                    focus = remember { ShellFocus() }, tab = TopDestination.HOME,
+                    destination = destination, onDestinationChange = { destination = it },
+                    nowPlaying = null, isPlaying = false, positionMs = 0, durationMs = 0,
+                    loginVisible = false, accountLabel = "登录", onAccountClick = {},
+                    onTogglePlay = {}, onPrevious = {}, onNext = {}, onOpenPlayer = {},
+                ) {
+                    if (destination == TopDestination.SEARCH) RepositorySearchScreen(
+                        repository = ExperienceMusicRepository("android.resource://com.kutv.music.debug"),
+                        content = repo, onPlay = { _, _, _ -> played = true },
+                    )
+                }
+            }
+        }
+        ui.onNodeWithTag("top-nav-search").performSemanticsAction(SemanticsActions.RequestFocus)
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("艺人").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("key-A").assertIsFocused()
+        remote.pressDPadLeft()
+        remote.pressDPadRight()
+        ui.onNodeWithText("歌手").assertIsFocused()
+        remote.pressDPadCenter()
+        remote.pressDPadDown()
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("艺人甲").fetchSemanticsNodes().isNotEmpty() }
+        remote.pressDPadDown()
+        ui.onNodeWithText("艺人甲").assertIsFocused()
+        remote.pressDPadRight()
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("track-first").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("track-first").assertIsFocused()
+        assertTrue(!played)
+        remote.pressBack()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("艺人乙").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("艺人乙").assertIsFocused()
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun playerArtistOpensTheCreditedSingerWithoutInterruptingPlayback() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val track = sampleTrack().copy(artistIds = mapOf("周杰伦" to "91"))
+        var played = false
+        val repo = object : TvContentRepository by stubContentRepository() {
+            override suspend fun search(query: String, category: SearchCategory, cursor: String?) =
+                error("A known artist id should skip name search")
+            override suspend fun artistTracks(id: String, cursor: String?): Result<PagedResult<Track>> {
+                assertEquals("91", id)
+                return Result.success(PagedResult(listOf(sampleTrack("listed", "作品一"))))
+            }
+        }
+        showPlayerWithArtists(track, repo) { played = true }
+        ui.onNodeWithTag("player-play").assertIsFocused()
+        repeat(3) { remote.pressDPadUp() }
+        ui.onNodeWithTag("player-artist").assertIsFocused()
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("track-listed").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("track-listed").assertIsFocused()
+        assertTrue(!played)
+        remote.pressBack()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-artist-screen").fetchSemanticsNodes().isEmpty() }
+        ui.onNodeWithTag("player-artist").assertIsFocused()
+        repeat(3) { remote.pressDPadDown() }
+        ui.onNodeWithTag("player-play").assertIsFocused()
+        assertTrue(!played)
+    }
+
+    @Test
+    fun duetAllowsChoosingSecondSingerAndRetryingNameLookup() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val track = sampleTrack().copy(artists = listOf("周杰伦", "合作歌手"), artistIds = mapOf("周杰伦" to "91"))
+        var searches = 0
+        val repo = object : TvContentRepository by stubContentRepository() {
+            override suspend fun search(query: String, category: SearchCategory, cursor: String?): Result<PagedResult<ContentCard>> {
+                assertEquals("合作歌手", query)
+                assertEquals(SearchCategory.ARTIST, category)
+                if (++searches == 1) return Result.failure(IllegalStateException("offline"))
+                return Result.success(PagedResult(listOf(
+                    ContentCard("artist:34", "合作歌手乐队", ContentKind.ARTIST),
+                    ContentCard("artist:35", "合作歌手", ContentKind.ARTIST),
+                )))
+            }
+            override suspend fun artistTracks(id: String, cursor: String?): Result<PagedResult<Track>> {
+                assertEquals("35", id)
+                return Result.success(PagedResult(listOf(sampleTrack("second"))))
+            }
+        }
+        showPlayerWithArtists(track, repo, extraLarge = true) { error("Unexpected playback") }
+        ui.onNodeWithTag("player-play").assertIsFocused()
+        repeat(3) { remote.pressDPadUp() }
+        ui.onNodeWithTag("player-artist").assertIsFocused()
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("选择歌手").fetchSemanticsNodes().isNotEmpty() }
+        remote.pressDPadDown()
+        ui.onNodeWithText("合作歌手").assertIsFocused()
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("重新查找").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("重新查找").assertIsFocused()
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("track-second").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("track-second").assertIsFocused()
+        remote.pressBack()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("选择歌手").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("合作歌手").assertIsFocused()
+        remote.pressBack()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-artist-screen").fetchSemanticsNodes().isEmpty() }
+        ui.onNodeWithTag("player-artist").assertIsFocused()
+    }
+
+    @Test
+    fun ambiguousCreditLetsRemoteChooseAndReturnToTheSameResult() {
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val track = sampleTrack().copy(artists = listOf("同名歌手"))
+        val repo = object : TvContentRepository by stubContentRepository() {
+            override suspend fun search(query: String, category: SearchCategory, cursor: String?): Result<PagedResult<ContentCard>> {
+                assertEquals("同名歌手", query)
+                assertEquals(SearchCategory.ARTIST, category)
+                return Result.success(PagedResult(listOf(
+                    ContentCard("artist:41", query, ContentKind.ARTIST, subtitle = "12 首歌曲"),
+                    ContentCard("artist:42", query, ContentKind.ARTIST, subtitle = "45 首歌曲"),
+                )))
+            }
+
+            override suspend fun artistTracks(id: String, cursor: String?): Result<PagedResult<Track>> {
+                assertEquals("42", id)
+                return Result.success(PagedResult(listOf(sampleTrack("chosen"))))
+            }
+        }
+        showPlayerWithArtists(track, repo) { error("Unexpected playback") }
+        repeat(3) { remote.pressDPadUp() }
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("12 首歌曲").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("12 首歌曲").assertIsFocused()
+        remote.pressDPadRight()
+        remote.pressDPadCenter()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("track-chosen").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("track-chosen").assertIsFocused()
+        remote.pressBack()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("45 首歌曲").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("45 首歌曲").assertIsFocused()
+        remote.pressBack()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-artist-screen").fetchSemanticsNodes().isEmpty() }
+        ui.onNodeWithTag("player-artist").assertIsFocused()
+    }
+
+    private fun showPlayerWithArtists(
+        track: Track,
+        repo: TvContentRepository,
+        extraLarge: Boolean = false,
+        onPlay: () -> Unit,
+    ) {
+        ui.setContent {
+            LiquidGlassTheme {
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val scaled = if (extraLarge) androidx.compose.ui.unit.Density(density.density, 1.24f) else density
+                CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalDensity provides scaled,
+                    LocalSongActions provides SongActions(emptySet(), {}, {}, {}),
+                ) {
+                    var links by remember { mutableStateOf(emptyList<ArtistLink>()) }
+                    NowPlayingScreen(
+                        player = PlayerSnapshot(currentTrack = track, queue = listOf(track), queueIndex = 0,
+                            durationMs = track.durationMs, quality = "320"),
+                        track = track, seek = {}, toggle = onPlay, previous = {}, next = {}, mode = {},
+                        select = {}, media = { false }, suspended = links.isNotEmpty(), close = {},
+                        onOpenArtists = { links = it },
+                    )
+                    if (links.isNotEmpty()) {
+                        PlayerArtistScreen(
+                            artists = links, repo = repo, onPlay = { _, _, _ -> onPlay() },
+                            onPlayAll = { _, _ -> onPlay() }, toast = null, close = { links = emptyList() },
+                        )
+                    }
+                }
+            }
+        }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-play").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
     fun searchCategoryTabsSwitchKeepsTabBoundsStationary() {
         val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         val fakeContent = stubContentRepository(hotKeywords = listOf("周杰伦"))
@@ -707,37 +913,23 @@ class NativeLayoutStabilityTest {
         ui.onNodeWithText("歌曲").performSemanticsAction(SemanticsActions.RequestFocus)
         ui.waitForIdle()
 
-        val albumUnfocusedBefore = ui.onNodeWithText("专辑").getUnclippedBoundsInRoot()
-        val playlistUnfocusedBefore = ui.onNodeWithText("歌单").getUnclippedBoundsInRoot()
-
-        // 向右并选中「专辑」（此时「歌单」保持未聚焦，纵横坐标应完全静止）
-        remote.pressDPadRight()
-        remote.pressDPadCenter()
-        ui.waitForIdle()
-        val songUnfocusedBefore = ui.onNodeWithText("歌曲").getUnclippedBoundsInRoot()
-        val playlistOnAlbum = ui.onNodeWithText("歌单").getUnclippedBoundsInRoot()
-        assertTrue(
-            "Search tab Playlist shifted after selecting Album: $playlistUnfocusedBefore -> $playlistOnAlbum",
-            abs(playlistUnfocusedBefore.left.value - playlistOnAlbum.left.value) <= 1f &&
-                abs(playlistUnfocusedBefore.top.value - playlistOnAlbum.top.value) <= 1f,
-        )
-
-        // 再向右选中「歌单」（此时「歌曲」「专辑」均保持未聚焦且状态改变，验证两者坐标完全静止）
-        remote.pressDPadRight()
-        remote.pressDPadCenter()
-        ui.waitForIdle()
-        val songOnPlaylist = ui.onNodeWithText("歌曲").getUnclippedBoundsInRoot()
-        val albumOnPlaylist = ui.onNodeWithText("专辑").getUnclippedBoundsInRoot()
-        assertTrue(
-            "Search tab Song shifted after selecting Playlist: $songUnfocusedBefore -> $songOnPlaylist",
-            abs(songUnfocusedBefore.left.value - songOnPlaylist.left.value) <= 1f &&
-                abs(songUnfocusedBefore.top.value - songOnPlaylist.top.value) <= 1f,
-        )
-        assertTrue(
-            "Search tab Album shifted after selecting Playlist: $albumUnfocusedBefore -> $albumOnPlaylist",
-            abs(albumUnfocusedBefore.left.value - albumOnPlaylist.left.value) <= 1f &&
-                abs(albumUnfocusedBefore.top.value - albumOnPlaylist.top.value) <= 1f,
-        )
+        val tabs = listOf("歌曲", "歌手", "专辑", "歌单")
+        tabs.zipWithNext().forEach { (from, to) ->
+            ui.onNodeWithText(from).assertIsFocused()
+            // Only the two transitioning buttons should scale. The other two must stay put.
+            val stationary = (tabs - from - to).associateWith { ui.onNodeWithText(it).getUnclippedBoundsInRoot() }
+            remote.pressDPadRight()
+            remote.pressDPadCenter()
+            ui.waitForIdle()
+            ui.onNodeWithText(to).assertIsFocused().assertIsSelected()
+            stationary.forEach { (tab, before) ->
+                val after = ui.onNodeWithText(tab).getUnclippedBoundsInRoot()
+                assertTrue(
+                    "$tab shifted while switching $from to $to: $before -> $after",
+                    abs(before.left.value - after.left.value) <= 1f && abs(before.top.value - after.top.value) <= 1f,
+                )
+            }
+        }
     }
 
     @Test
