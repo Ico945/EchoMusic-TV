@@ -8,6 +8,7 @@ import java.security.SecureRandom
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -30,6 +31,11 @@ gFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08
 -----END PUBLIC KEY-----"""
 
     private const val AES_KEY_CHARSET = "1234567890abcdefghijklmnopqrstuvwxyz"
+    private val PLAYLIST_KEY_REGEX = Regex("[a-z0-9]{6}")
+    private val MID_HEX_REGEX = Regex("^[a-fA-F0-9]{32}$")
+    private val WHITESPACE_REGEX = Regex("\\s")
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+    private val publicKeyCache = ConcurrentHashMap<String, RSAPublicKey>()
     private val random = SecureRandom()
 
     fun playlistEncrypt(data: Any, key: String? = null): PlaylistCiphertext {
@@ -40,7 +46,7 @@ gFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08
         val actualKey = key ?: buildString(6) {
             repeat(6) { append(AES_KEY_CHARSET[random.nextInt(AES_KEY_CHARSET.length)]) }
         }
-        require(actualKey.matches(Regex("[a-z0-9]{6}"))) { "Invalid playlist key" }
+        require(actualKey.matches(PLAYLIST_KEY_REGEX)) { "Invalid playlist key" }
         val (keyBytes, ivBytes) = aesKeyAndIv(actualKey)
         val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(ivBytes))
@@ -80,7 +86,7 @@ gFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08
     }
 
     fun deriveMid(hex32: String): String {
-        require(hex32.matches(Regex("^[a-fA-F0-9]{32}$"))) { "mid must be 32 hex chars" }
+        require(hex32.matches(MID_HEX_REGEX)) { "mid must be 32 hex chars" }
         return BigInteger(hex32, 16).toString()
     }
 
@@ -90,17 +96,23 @@ gFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08
             digest.substring(16, 32).toByteArray(Charsets.UTF_8)
     }
 
-    private fun publicKey(pem: String): RSAPublicKey {
-        val body = pem
+    private fun publicKey(pem: String): RSAPublicKey = publicKeyCache.computeIfAbsent(pem) { raw ->
+        val body = raw
             .replace("-----BEGIN PUBLIC KEY-----", "")
             .replace("-----END PUBLIC KEY-----", "")
-            .replace(Regex("\\s"), "")
+            .replace(WHITESPACE_REGEX, "")
         val encoded = Base64.getDecoder().decode(body)
-        return KeyFactory.getInstance("RSA")
+        KeyFactory.getInstance("RSA")
             .generatePublic(X509EncodedKeySpec(encoded)) as RSAPublicKey
     }
 
-    private fun ByteArray.toHex(): String = joinToString("") { byte ->
-        "%02x".format(byte.toInt() and 0xff)
+    private fun ByteArray.toHex(): String {
+        val out = CharArray(size * 2)
+        for (i in indices) {
+            val v = this[i].toInt() and 0xff
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0f]
+        }
+        return String(out)
     }
 }

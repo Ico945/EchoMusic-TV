@@ -202,7 +202,7 @@ internal fun WebDavScreen(
                     )
                 }
             } else {
-                itemsIndexed(accounts, key = { _, item -> item.id }) { index, account ->
+                itemsIndexed(accounts, key = { _, item -> item.id }, contentType = { _, _ -> "account" }) { index, account ->
                     val isLast = index == accounts.lastIndex
                     GlassAction(
                         onClick = {
@@ -217,7 +217,7 @@ internal fun WebDavScreen(
                             .testTag("webdav-account-${account.id}"),
                         size = FocusSize.ROW,
                         surfaceStyle = SurfaceStyle.QUIET,
-                        shapeOverride = RoundedCornerShape(TvRadius.LG),
+                        shapeOverride = largeShape,
                     ) {
                         Row(
                             Modifier
@@ -477,7 +477,7 @@ private fun WebDavDirectoryView(
             }
             else -> {
                 val folders = listing?.folders.orEmpty()
-                itemsIndexed(folders, key = { _, folder -> "dir:${folder.remotePath}" }) { index, folder ->
+                itemsIndexed(folders, key = { _, folder -> "dir:${folder.remotePath}" }, contentType = { _, _ -> "folder" }) { index, folder ->
                     val isLast = tracks.isEmpty() && index == folders.lastIndex
                     GlassAction(
                         onClick = { onNavigateFolder(folder.remotePath) },
@@ -487,7 +487,7 @@ private fun WebDavDirectoryView(
                             .contentEdges(last = isLast),
                         size = FocusSize.TRACK,
                         surfaceStyle = SurfaceStyle.QUIET,
-                        shapeOverride = RoundedCornerShape(TvRadius.MD),
+                        shapeOverride = glassShape,
                     ) {
                         Row(
                             Modifier
@@ -520,7 +520,7 @@ private fun WebDavDirectoryView(
                         }
                     }
                 }
-                itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+                itemsIndexed(tracks, key = { _, track -> track.id }, contentType = { _, _ -> "track" }) { index, track ->
                     val isLast = index == tracks.lastIndex
                     TrackRow(
                         index = index,

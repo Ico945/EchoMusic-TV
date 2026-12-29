@@ -13,10 +13,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -154,16 +154,14 @@ internal fun CollectionGrid(
         horizontalArrangement = Arrangement.spacedBy(TvSpace.MD),
         verticalArrangement = Arrangement.spacedBy(TvSpace.MD),
     ) {
-        itemsIndexed(cards, key = { _, c -> c.id }) { i, card ->
+        itemsIndexed(cards, key = { _, c -> c.id }, contentType = { _, c -> c.kind }) { i, card ->
             val restoreModifier = if (restoreCardId == card.id) {
-                Modifier.composed {
-                    val target = remember { FocusRequester() }
-                    LaunchedEffect(restoreCardId) {
-                        withFrameNanos { }
-                        if (target.requestFocus()) onRestoreConsumed()
-                    }
-                    Modifier.focusRequester(target)
+                val target = remember { FocusRequester() }
+                LaunchedEffect(restoreCardId) {
+                    withFrameNanos { }
+                    if (target.requestFocus()) onRestoreConsumed()
                 }
+                Modifier.focusRequester(target)
             } else {
                 Modifier
             }
@@ -314,8 +312,8 @@ internal fun LibraryScreen(
     var returningToWebDav by remember { mutableStateOf(false) }
     val active = section
     val title = sections.find { it.first == active }?.second.orEmpty()
-    val liked by model.favoriteKeys.collectAsState()
-    val additions by model.favoriteAdditions.collectAsState()
+    val liked by model.favoriteKeys.collectAsStateWithLifecycle()
+    val additions by model.favoriteAdditions.collectAsStateWithLifecycle()
 
     BackHandler(enabled = active != null && !webDavOpen) {
         if (collection != null) {
@@ -386,7 +384,7 @@ internal fun LibraryScreen(
                         .contentEdges(first = true, entry = true),
                     size = FocusSize.ROW,
                     surfaceStyle = SurfaceStyle.RAISED,
-                    shapeOverride = RoundedCornerShape(TvRadius.LG),
+                    shapeOverride = largeShape,
                 ) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = TvSpace.LG, vertical = TvSpace.SM),
@@ -628,18 +626,24 @@ private fun LibraryEntryCard(
         LibrarySection.CLOUD -> if (glass.dark) Color(0xFF8AB4F8) else Color(0xFF1A56B0)
         else -> glass.ink
     }
+    val colors = glass
     val primary = spec in primaryLibraryTiles
+    val primaryGradient = if (primary) {
+        remember(tint, colors.dark) {
+            Brush.horizontalGradient(
+                listOf(tint.copy(alpha = if (colors.dark) 0.20f else 0.13f), tint.copy(alpha = 0f)),
+            )
+        }
+    } else null
     GlassAction(
         onClick = onClick,
         modifier = modifier,
         size = FocusSize.CARD,
         surfaceStyle = SurfaceStyle.QUIET,
-        shapeOverride = RoundedCornerShape(TvRadius.LG),
+        shapeOverride = largeShape,
     ) {
-        if (primary) {
-            Spacer(Modifier.matchParentSize().background(Brush.horizontalGradient(
-                listOf(tint.copy(alpha = if (glass.dark) 0.20f else 0.13f), tint.copy(alpha = 0f)),
-            )))
+        if (primaryGradient != null) {
+            Spacer(Modifier.matchParentSize().background(primaryGradient))
         }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),
@@ -691,7 +695,7 @@ private fun CustomDriveEntryCard(
         modifier = modifier,
         size = FocusSize.CARD,
         surfaceStyle = SurfaceStyle.QUIET,
-        shapeOverride = RoundedCornerShape(TvRadius.LG),
+        shapeOverride = largeShape,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = TvSpace.LG, vertical = TvSpace.MD),

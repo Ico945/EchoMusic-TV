@@ -48,6 +48,13 @@ import com.kutv.music.webdav.WebDavClient
 import com.kutv.music.webdav.WebDavOriginAuthInterceptor
 import coil.Coil
 import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import androidx.security.crypto.MasterKey
+import java.io.File
+import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 
 object AppGraph {
     @Volatile
@@ -103,9 +110,16 @@ object AppGraph {
 
     val baseOkHttpClient: okhttp3.OkHttpClient by lazy {
         okhttp3.OkHttpClient.Builder()
-            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-            .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 64
+                    maxRequestsPerHost = 12
+                },
+            )
+            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 
@@ -153,7 +167,10 @@ object AppGraph {
         synchronized(this) {
             if (initialized) return
             val appContext = context.applicationContext
-            credentialStore = EncryptedKugouCredentialStore(appContext)
+            val sharedMasterKey = MasterKey.Builder(appContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            credentialStore = EncryptedKugouCredentialStore(appContext, sharedMasterKey)
             deviceStore = KugouDeviceStore(SharedPreferencesDirectKeyValueStore(appContext))
             val client = KugouHttpClient(
                 deviceProvider = deviceStore::getOrCreate,
@@ -229,7 +246,7 @@ object AppGraph {
                 libraryDomain = libraryDomain,
             )
             settingsRepository = TvSettingsRepository(SharedPreferencesDirectKeyValueStore(appContext))
-            webDavAccountStore = EncryptedWebDavAccountStore(appContext)
+            webDavAccountStore = EncryptedWebDavAccountStore(appContext, sharedMasterKey)
             smbClient = SmbClient()
             mediaOkHttpClient = baseOkHttpClient.newBuilder()
                 .addNetworkInterceptor(WebDavOriginAuthInterceptor(webDavAccountStore::list))
@@ -238,6 +255,19 @@ object AppGraph {
             Coil.setImageLoader(
                 ImageLoader.Builder(appContext)
                     .okHttpClient(mediaOkHttpClient)
+                    .memoryCache {
+                        MemoryCache.Builder(appContext)
+                            .maxSizePercent(0.20)
+                            .build()
+                    }
+                    .diskCache {
+                        DiskCache.Builder()
+                            .directory(File(appContext.cacheDir, "coil_image_cache"))
+                            .maxSizeBytes(64L * 1024L * 1024L)
+                            .build()
+                    }
+                    .respectCacheHeaders(false)
+                    .allowRgb565(true)
                     .components {
                         add(SmbArtworkFetcher.Factory(webDavAccountStore, smbClient))
                     }
@@ -248,7 +278,7 @@ object AppGraph {
                 preferredQuality = { settingsRepository.get().defaultQuality },
                 webDavAccountStore = webDavAccountStore,
             )
-            playbackResumeStore = EncryptedPlaybackResumeStore(appContext)
+            playbackResumeStore = EncryptedPlaybackResumeStore(appContext, sharedMasterKey)
             initialized = true
         }
     }

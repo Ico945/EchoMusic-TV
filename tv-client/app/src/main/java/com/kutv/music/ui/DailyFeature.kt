@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +28,15 @@ import com.kutv.music.ui.theme.*
 internal fun DailyFeature(first: Track, count: Int, modifier: Modifier, open: () -> Unit) {
     val palette = albumPalette(first.artworkUri)
     val tint = if (glass.dark) 0.44f else 0.26f
+    val gradient = remember(palette, tint) {
+        Brush.horizontalGradient(
+            listOf(
+                Color.Transparent,
+                palette.first().copy(alpha = tint),
+                palette.last().copy(alpha = tint * 0.7f),
+            ),
+        )
+    }
     GlassAction(
         onClick = open,
         modifier = modifier,
@@ -36,10 +46,7 @@ internal fun DailyFeature(first: Track, count: Int, modifier: Modifier, open: ()
     ) {
         Row(
             Modifier.fillMaxSize()
-                .background(Brush.horizontalGradient(listOf(
-                    Color.Transparent, palette.first().copy(alpha = tint),
-                    palette.last().copy(alpha = tint * 0.7f),
-                )))
+                .background(gradient)
                 .padding(start = TvSpace.XL, end = TvSpace.LG, top = TvSpace.SM, bottom = TvSpace.SM),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(TvSpace.SM),
@@ -74,9 +81,8 @@ internal fun DailyFeature(first: Track, count: Int, modifier: Modifier, open: ()
             Box(Modifier.fillMaxHeight().aspectRatio(1.46f, matchHeightConstraintsFirst = true)) {
                 Spacer(Modifier.align(Alignment.CenterEnd).fillMaxHeight(0.94f).aspectRatio(1f)
                     .recordSleeve(palette.first()))
-                val sleeve = RoundedCornerShape(TvRadius.SM)
                 AsyncArtwork(first.artworkUri, Modifier.fillMaxHeight().aspectRatio(1f)
-                    .clip(sleeve).border(1.dp, Color.White.copy(alpha = 0.2f), sleeve))
+                    .clip(smallShape).border(1.dp, Color.White.copy(alpha = 0.2f), smallShape))
             }
         }
     }
@@ -87,15 +93,17 @@ private fun Modifier.recordSleeve(label: Color) = drawWithCache {
     val sheen = Color(0xFF41414F)
     val vinyl = Brush.sweepGradient(listOf(black, sheen, black, black, sheen, black, black))
     val groove = Stroke(0.6.dp.toPx())
+    val grooveColor = Color.White.copy(alpha = 0.10f)
+    val labelRingColor = Color.White.copy(alpha = 0.45f)
     val radius = size.minDimension / 2
     onDrawBehind {
         drawCircle(black, radius)
         drawCircle(vinyl, radius)
         repeat(12) { i ->
-            drawCircle(Color.White.copy(alpha = 0.10f), radius * (0.42f + i * 0.05f), style = groove)
+            drawCircle(grooveColor, radius * (0.42f + i * 0.05f), style = groove)
         }
         drawCircle(label, radius * 0.35f)
-        drawCircle(Color.White.copy(alpha = 0.45f), radius * 0.30f, style = groove)
+        drawCircle(labelRingColor, radius * 0.30f, style = groove)
         drawCircle(black, radius * 0.06f)
     }
 }

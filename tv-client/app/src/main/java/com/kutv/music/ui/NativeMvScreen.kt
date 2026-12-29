@@ -84,8 +84,8 @@ internal fun NativeMvScreen(
     var controls by remember { mutableStateOf(true) }
     var touch by remember { mutableIntStateOf(0) }
     var swallowed by remember { mutableIntStateOf(-1) }
-    var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(0L) }
+    val positionState = remember { mutableLongStateOf(0L) }
+    val durationState = remember { mutableLongStateOf(0L) }
 
     var localToast by remember { mutableStateOf<ToastNotice?>(null) }
     var localToastSeq by remember { mutableLongStateOf(0L) }
@@ -105,7 +105,7 @@ internal fun NativeMvScreen(
 
     fun streamFailure(code: String) {
         android.util.Log.w("EchoNativeMv", "Video unavailable ($code)")
-        if (!firstFrame && !standardDefinition && code in setOf("MV_RESOLVE_FAILED", "MV_PLAYBACK_FAILED")) {
+        if (!firstFrame && !standardDefinition && (code == "MV_RESOLVE_FAILED" || code == "MV_PLAYBACK_FAILED")) {
             standardDefinition = true
             openWithSd = true
             attempt++
@@ -138,7 +138,7 @@ internal fun NativeMvScreen(
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 firstFrame = true
-                durationMs = player.duration.coerceAtLeast(0L)
+                durationState.longValue = player.duration.coerceAtLeast(0L)
             }
             override fun onIsPlayingChanged(value: Boolean) { playing = value }
             override fun onVideoSizeChanged(size: VideoSize) {
@@ -146,7 +146,7 @@ internal fun NativeMvScreen(
             }
             override fun onPlayerError(error: PlaybackException) { streamFailure("MV_PLAYBACK_FAILED") }
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) durationMs = player.duration.coerceAtLeast(0L)
+                if (state == Player.STATE_READY) durationState.longValue = player.duration.coerceAtLeast(0L)
                 if (state == Player.STATE_ENDED) controls = true
             }
         }
@@ -168,12 +168,15 @@ internal fun NativeMvScreen(
         }
     }
 
-    // 仅在可见且播放中同步 MV 进度
-    LaunchedEffect(playing, firstFrame) {
-        while (playing && firstFrame) {
-            positionMs = player.currentPosition.coerceAtLeast(0L)
-            durationMs = player.duration.coerceAtLeast(0L)
+    // 仅在可见、控栏显示且播放中同步 MV 进度，控栏隐藏时零轮询
+    LaunchedEffect(playing, firstFrame, controls) {
+        if (!firstFrame || !controls) return@LaunchedEffect
+        positionState.longValue = player.currentPosition.coerceAtLeast(0L)
+        durationState.longValue = player.duration.coerceAtLeast(0L)
+        while (playing) {
             delay(500)
+            positionState.longValue = player.currentPosition.coerceAtLeast(0L)
+            durationState.longValue = player.duration.coerceAtLeast(0L)
         }
     }
 
@@ -190,8 +193,8 @@ internal fun NativeMvScreen(
         if (total <= 0L) return
         val target = (player.currentPosition + deltaMs).coerceIn(0L, total)
         player.seekTo(target)
-        positionMs = target
-        durationMs = total
+        positionState.longValue = target
+        durationState.longValue = total
         touch++
     }
 
@@ -301,7 +304,7 @@ internal fun NativeMvScreen(
                         Box(
                             Modifier
                                 .size(176.dp)
-                                .clip(RoundedCornerShape(TvRadius.LG))
+                                .clip(largeShape)
                                 .background(glass.surfaceRaised)
                         ) {
                             AsyncArtwork(track.artworkUri, Modifier.fillMaxSize())
@@ -349,11 +352,7 @@ internal fun NativeMvScreen(
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .graphicsLayer { alpha = overlayAlpha }
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
-                            )
-                        )
+                        .background(mvTopScrim)
                         .padding(horizontal = TvSpace.XXL, vertical = TvSpace.LG),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -401,60 +400,20 @@ internal fun NativeMvScreen(
                         .graphicsLayer { alpha = overlayAlpha }
                         .focusProperties { canFocus = controls }
                         .focusGroup()
-                        .glassSurface(RoundedCornerShape(TvRadius.XL), selected = true)
+                        .glassSurface(heroShape, selected = true)
                         .padding(horizontal = TvSpace.LG, vertical = TvSpace.SM),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
                 ) {
                     if (firstFrame && !failed) {
-                        var seekFocused by remember { mutableStateOf(false) }
-                        GlassAction(
-                            onClick = { controller.toggle(); touch++ },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(36.dp)
-                                .focusRequester(seekFocus)
-                                .onFocusChanged {
-                                    seekFocused = it.isFocused
-                                    if (it.isFocused) lastControl = seekFocus
-                                }
-                                .onPreviewKeyEvent {
-                                    if (it.type != KeyEventType.KeyDown) false
-                                    else when (it.key) {
-                                        Key.DirectionLeft -> {
-                                            seekRelative(-10_000L)
-                                            true
-                                        }
-                                        Key.DirectionRight -> {
-                                            seekRelative(10_000L)
-                                            true
-                                        }
-                                        else -> false
-                                    }
-                                },
-                            size = FocusSize.ROW,
-                            surfaceStyle = SurfaceStyle.QUIET,
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(TvSpace.SM),
-                            ) {
-                                Text(
-                                    text = clockTime(positionMs),
-                                    color = if (seekFocused) glass.ink else glass.secondary,
-                                    fontSize = TvType.NumericMeta,
-                                    style = TvType.TabularStyle,
-                                )
-                                PlaybackTimeline(positionMs, durationMs, seekFocused, Modifier.weight(1f))
-                                Text(
-                                    text = clockTime(durationMs),
-                                    color = if (seekFocused) glass.ink else glass.secondary,
-                                    fontSize = TvType.NumericMeta,
-                                    style = TvType.TabularStyle,
-                                )
-                            }
-                        }
+                        MvSeekBar(
+                            positionState = positionState,
+                            durationState = durationState,
+                            seekFocus = seekFocus,
+                            onFocused = { lastControl = seekFocus },
+                            onToggle = { controller.toggle(); touch++ },
+                            onSeekRelative = ::seekRelative,
+                        )
                     }
 
                     Row(
@@ -542,6 +501,78 @@ internal fun NativeMvScreen(
                 message = activeToast?.text,
                 isError = activeToast?.isError == true,
                 modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+    }
+}
+
+private val mvTopScrim = Brush.verticalGradient(
+    listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
+)
+
+@Composable
+private fun MvSeekBar(
+    positionState: LongState,
+    durationState: LongState,
+    seekFocus: FocusRequester,
+    onFocused: () -> Unit,
+    onToggle: () -> Unit,
+    onSeekRelative: (Long) -> Unit,
+) {
+    var seekFocused by remember { mutableStateOf(false) }
+    val posProvider = remember(positionState) { { positionState.longValue } }
+    val durProvider = remember(durationState) { { durationState.longValue } }
+    val posText by remember(positionState) { derivedStateOf { clockTime(positionState.longValue) } }
+    val durText by remember(durationState) { derivedStateOf { clockTime(durationState.longValue) } }
+    GlassAction(
+        onClick = onToggle,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .focusRequester(seekFocus)
+            .onFocusChanged {
+                seekFocused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .onPreviewKeyEvent {
+                if (it.type != KeyEventType.KeyDown) false
+                else when (it.key) {
+                    Key.DirectionLeft -> {
+                        onSeekRelative(-10_000L)
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        onSeekRelative(10_000L)
+                        true
+                    }
+                    else -> false
+                }
+            },
+        size = FocusSize.ROW,
+        surfaceStyle = SurfaceStyle.QUIET,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TvSpace.SM),
+        ) {
+            Text(
+                text = posText,
+                color = if (seekFocused) glass.ink else glass.secondary,
+                fontSize = TvType.NumericMeta,
+                style = TvType.TabularStyle,
+            )
+            PlaybackTimeline(
+                positionProvider = posProvider,
+                durationProvider = durProvider,
+                focused = seekFocused,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = durText,
+                color = if (seekFocused) glass.ink else glass.secondary,
+                fontSize = TvType.NumericMeta,
+                style = TvType.TabularStyle,
             )
         }
     }

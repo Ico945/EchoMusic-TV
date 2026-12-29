@@ -46,13 +46,22 @@ internal fun reconcilePlayerQueue(
     currentTrackId: String?,
 ): ReconciledPlayerQueue {
     val logicalTracks = logical.queue.map(QueueTrack::toProjectionTrack)
-    val useSeededLogicalQueue = physical.isEmpty() && logical.currentIndex in logicalTracks.indices
+    return reconcileProjectedQueue(logicalTracks, logical.currentIndex, physical, currentTrackId)
+}
+
+private fun reconcileProjectedQueue(
+    logicalTracks: List<Track>,
+    logicalCurrentIndex: Int,
+    physical: List<Track>,
+    currentTrackId: String?,
+): ReconciledPlayerQueue {
+    val useSeededLogicalQueue = physical.isEmpty() && logicalCurrentIndex in logicalTracks.indices
     val queue = logicalTracks.takeIf {
-        it.isNotEmpty() && (currentTrackId in it.map(Track::id) || useSeededLogicalQueue)
+        it.isNotEmpty() && ((currentTrackId != null && it.any { track -> track.id == currentTrackId }) || useSeededLogicalQueue)
     } ?: physical
     val currentIndex = currentTrackId?.let { id -> queue.indexOfFirst { it.id == id } }
         ?.takeIf { it >= 0 }
-        ?: logical.currentIndex.takeIf { useSeededLogicalQueue && it in queue.indices }
+        ?: logicalCurrentIndex.takeIf { useSeededLogicalQueue && it in queue.indices }
         ?: -1
     return ReconciledPlayerQueue(queue, currentIndex)
 }
@@ -101,8 +110,18 @@ class Media3PlayerPort(
         controller.addListener(listener)
     }
 
+    private val projectionLock = Any()
+    private var lastLogicalQueue: List<QueueTrack>? = null
+    private var lastProjectedQueue: List<Track> = emptyList()
+
     override val snapshot: PlayerPortSnapshot
         get() = readSnapshot(controller)
+
+    override val currentPositionMs: Long
+        get() = logicalSnapshot().effectivePositionMs(
+            playerPositionMs = controller.currentPosition.coerceAtLeast(0L),
+            hasPhysicalMediaItem = controller.mediaItemCount > 0,
+        )
 
     override fun play() = controller.play()
     override fun pause() = controller.pause()
@@ -116,15 +135,37 @@ class Media3PlayerPort(
         controller.release()
     }
 
+    private fun projectLogicalQueue(queue: List<QueueTrack>): List<Track> = synchronized(projectionLock) {
+        if (queue === lastLogicalQueue) return lastProjectedQueue
+        val projected = queue.map(QueueTrack::toProjectionTrack)
+        lastLogicalQueue = queue
+        lastProjectedQueue = projected
+        projected
+    }
+
     private fun readSnapshot(
         player: Player,
         logical: PlaybackQueueSnapshot = logicalSnapshot(),
     ): PlayerPortSnapshot {
-        val physicalQueue = (0 until player.mediaItemCount).map { index ->
-            player.getMediaItemAt(index).toTrack()
-        }
+        val logicalTracks = projectLogicalQueue(logical.queue)
+        val mediaItemCount = player.mediaItemCount
+        val hasPhysical = mediaItemCount > 0
         val currentTrackId = player.currentMediaItem?.mediaId
-        val reconciled = reconcilePlayerQueue(logical, physicalQueue, currentTrackId)
+        val useSeededLogicalQueue = !hasPhysical && logical.currentIndex in logicalTracks.indices
+        val canUseLogical = logicalTracks.isNotEmpty() &&
+            ((currentTrackId != null && logicalTracks.any { it.id == currentTrackId }) || useSeededLogicalQueue)
+        val reconciled = if (canUseLogical) {
+            val currentIndex = currentTrackId?.let { id -> logicalTracks.indexOfFirst { it.id == id } }
+                ?.takeIf { it >= 0 }
+                ?: logical.currentIndex.takeIf { useSeededLogicalQueue && it in logicalTracks.indices }
+                ?: -1
+            ReconciledPlayerQueue(logicalTracks, currentIndex)
+        } else {
+            val physicalQueue = (0 until mediaItemCount).map { index ->
+                player.getMediaItemAt(index).toTrack()
+            }
+            reconcileProjectedQueue(logicalTracks, logical.currentIndex, physicalQueue, currentTrackId)
+        }
         val queue = reconciled.queue
         val queueIndex = reconciled.currentIndex
         val currentTrack = queue.getOrNull(queueIndex)
@@ -140,7 +181,7 @@ class Media3PlayerPort(
             playWhenReady = player.playWhenReady,
             positionMs = logical.effectivePositionMs(
                 playerPositionMs = player.currentPosition.coerceAtLeast(0L),
-                hasPhysicalMediaItem = physicalQueue.isNotEmpty(),
+                hasPhysicalMediaItem = hasPhysical,
             ),
             durationMs = durationMs,
             queue = queue,

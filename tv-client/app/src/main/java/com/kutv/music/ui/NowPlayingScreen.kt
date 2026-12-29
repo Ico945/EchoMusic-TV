@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
@@ -318,12 +319,7 @@ internal fun NowPlayingScreen(
                             ImmersiveKeyDisposition.PASS_THROUGH -> false
                         }
                     }
-                    if (native.repeatCount == 0 && native.keyCode in setOf(
-                            RemoteKey.KEYCODE_MENU,
-                            RemoteKey.KEYCODE_INFO,
-                            RemoteKey.KEYCODE_CAPTIONS,
-                        )
-                    ) {
+                    if (native.repeatCount == 0 && isPlayerShortcutKey(native.keyCode)) {
                         swallowed = native.keyCode
                         back()
                         return@onPreviewKeyEvent true
@@ -905,11 +901,7 @@ private fun SeekProgressBar(
     onInteraction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activePositionMs = if (positionFlow != null) {
-        positionFlow.collectAsStateWithLifecycle().value
-    } else {
-        fallbackPositionMs
-    }
+    val positionState = positionFlow?.collectAsStateWithLifecycle()
     var seekFocused by remember { mutableStateOf(false) }
     LaunchedEffect(hidden) {
         if (hidden) seekFocused = false
@@ -928,7 +920,10 @@ private fun SeekProgressBar(
         previewPosMs = null
     }
 
-    val shownPositionMs = previewPosMs ?: activePositionMs
+    val positionProvider = remember(positionState, fallbackPositionMs, previewPosMs) {
+        { previewPosMs ?: (positionState?.value ?: fallbackPositionMs) }
+    }
+    val durationProvider = remember(durationMs) { { durationMs } }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -954,7 +949,8 @@ private fun SeekProgressBar(
                             streak = if (now - lastStepAtMs > 900L || dir != lastDirection) 0 else streak + 1
                             lastStepAtMs = now
                             lastDirection = dir
-                            previewPosMs = seekPreview(previewPosMs ?: activePositionMs, durationMs, dir, streak)
+                            val basePosition = previewPosMs ?: (positionState?.value ?: fallbackPositionMs)
+                            previewPosMs = seekPreview(basePosition, durationMs, dir, streak)
                             commitSeq++
                             true
                         }
@@ -968,13 +964,16 @@ private fun SeekProgressBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(TvSpace.SM),
             ) {
-                Text(
-                    text = clockTime(shownPositionMs),
+                SeekTimeText(
+                    positionProvider = positionProvider,
                     color = if (previewPosMs != null) glass.accent else if (seekFocused) glass.ink else glass.secondary,
-                    fontSize = TvType.NumericMeta,
-                    style = TvType.TabularStyle,
                 )
-                PlaybackTimeline(shownPositionMs, durationMs, seekFocused, Modifier.weight(1f))
+                PlaybackTimeline(
+                    positionProvider = positionProvider,
+                    durationProvider = durationProvider,
+                    focused = seekFocused,
+                    modifier = Modifier.weight(1f),
+                )
                 Text(
                     text = clockTime(durationMs),
                     color = if (seekFocused) glass.ink else glass.secondary,
@@ -999,6 +998,22 @@ private fun SeekProgressBar(
     }
 }
 
+@Composable
+private fun SeekTimeText(
+    positionProvider: () -> Long,
+    color: Color,
+) {
+    val label by remember(positionProvider) {
+        derivedStateOf { clockTime(positionProvider()) }
+    }
+    Text(
+        text = label,
+        color = color,
+        fontSize = TvType.NumericMeta,
+        style = TvType.TabularStyle,
+    )
+}
+
 private fun qualityLabel(quality: String): String = when (quality.lowercase()) {
     "hires", "high" -> "Hi-Res"
     "flac" -> "无损 FLAC"
@@ -1009,6 +1024,8 @@ private fun qualityLabel(quality: String): String = when (quality.lowercase()) {
     "webdav" -> "网盘"
     else -> quality.uppercase()
 }
+
+private val lyricAnimSpec = tween<Float>(TvMotion.LyricMs, easing = FastOutSlowInEasing)
 
 @Composable
 private fun LyricPane(
@@ -1131,7 +1148,7 @@ private fun LyricPane(
                 userScrollEnabled = false,
                 contentPadding = PaddingValues(vertical = ((maxHeight - lineHeight) / 2).coerceAtLeast(0.dp)),
             ) {
-                itemsIndexed(lines) { index, line ->
+                itemsIndexed(lines, contentType = { _, _ -> "lyric" }) { index, line ->
                     val isBrowsedLine = browsingFocused && browsingIndex == index
                     val distance = kotlin.math.abs(index - focusIdx)
                     val targetScale = when {
@@ -1158,17 +1175,17 @@ private fun LyricPane(
                     }
                     val scale by animateFloatAsState(
                         targetValue = targetScale,
-                        animationSpec = tween(TvMotion.LyricMs, easing = FastOutSlowInEasing),
+                        animationSpec = lyricAnimSpec,
                         label = "lyric-scale",
                     )
                     val alpha by animateFloatAsState(
                         targetValue = targetAlpha,
-                        animationSpec = tween(TvMotion.LyricMs, easing = FastOutSlowInEasing),
+                        animationSpec = lyricAnimSpec,
                         label = "lyric-alpha",
                     )
                     val barAlpha by animateFloatAsState(
                         targetValue = if (distance == 0) 1f else 0f,
-                        animationSpec = tween(TvMotion.LyricMs, easing = FastOutSlowInEasing),
+                        animationSpec = lyricAnimSpec,
                         label = "lyric-bar",
                     )
                     // 固定排版字号与行高，仅用 GPU graphicsLayer 驱动缩放与透明，杜绝换行重排掉帧

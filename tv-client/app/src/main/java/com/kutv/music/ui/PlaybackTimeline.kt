@@ -12,13 +12,31 @@ import androidx.compose.ui.unit.dp
 import com.kutv.music.ui.theme.TvMotion
 import com.kutv.music.ui.theme.glass
 
+private val railFocusSpec = tween<Float>(TvMotion.FocusMs)
+
 /** Audio and MV share a fixed-height rail. Only the drawing responds to focus. */
 @Composable
 internal fun PlaybackTimeline(positionMs: Long, durationMs: Long, focused: Boolean, modifier: Modifier) {
+    PlaybackTimeline(
+        positionProvider = { positionMs },
+        durationProvider = { durationMs },
+        focused = focused,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun PlaybackTimeline(
+    positionProvider: () -> Long,
+    durationProvider: () -> Long,
+    focused: Boolean,
+    modifier: Modifier,
+) {
     val colors = glass
-    val focus = animateFloatAsState(if (focused) 1f else 0f, tween(TvMotion.FocusMs), label = "rail")
-    val progress = if (durationMs <= 0L) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+    val focus = animateFloatAsState(if (focused) 1f else 0f, railFocusSpec, label = "rail")
     Canvas(modifier.height(16.dp)) {
+        val durationMs = durationProvider()
+        val progress = if (durationMs <= 0L) 0f else (positionProvider().toFloat() / durationMs).coerceIn(0f, 1f)
         val inset = minOf(6.dp.toPx(), size.width / 2)
         val start = Offset(inset, center.y)
         val end = Offset(size.width - inset, center.y)

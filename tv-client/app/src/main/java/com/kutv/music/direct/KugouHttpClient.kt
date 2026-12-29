@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import okhttp3.Call
 import okhttp3.Callback
@@ -79,10 +80,11 @@ class OkHttpKugouTransport(
         .readTimeout(DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .writeTimeout(DEFAULT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .build()
+    private val customTimeoutClients = ConcurrentHashMap<Long, OkHttpClient>()
 
     override suspend fun execute(request: KugouRawRequest): KugouRawResponse = suspendCancellableCoroutine { continuation ->
         val bytes = request.bodyBytes ?: request.body?.toByteArray(Charsets.UTF_8)
-            ?: if (request.method in setOf("POST", "PUT", "PATCH", "PROPPATCH", "REPORT")) ByteArray(0) else null
+            ?: if (request.method in BODY_METHODS) ByteArray(0) else null
         // Keep the signed body bytes and explicit Content-Type unchanged.
         val builder = Request.Builder().url(request.url).method(request.method, bytes?.toRequestBody())
         request.headers.forEach { (key, value) -> builder.header(key, value) }
@@ -92,11 +94,14 @@ class OkHttpKugouTransport(
         ) {
             defaultTimedClient
         } else {
-            defaultTimedClient.newBuilder()
-                .connectTimeout(request.connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .readTimeout(request.readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .writeTimeout(request.readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .build()
+            val cacheKey = (request.connectTimeoutMs.toLong() shl 32) or (request.readTimeoutMs.toLong() and 0xffffffffL)
+            customTimeoutClients.computeIfAbsent(cacheKey) {
+                defaultTimedClient.newBuilder()
+                    .connectTimeout(request.connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                    .readTimeout(request.readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                    .writeTimeout(request.readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                    .build()
+            }
         }
         val call = activeClient.newCall(builder.build())
         continuation.invokeOnCancellation { call.cancel() }
@@ -121,6 +126,7 @@ class OkHttpKugouTransport(
 
     private companion object {
         const val DEFAULT_TIMEOUT_MS = 10_000L
+        val BODY_METHODS = setOf("POST", "PUT", "PATCH", "PROPPATCH", "REPORT")
         val sharedDefaultBaseClient: OkHttpClient = OkHttpClient.Builder().build()
     }
 }

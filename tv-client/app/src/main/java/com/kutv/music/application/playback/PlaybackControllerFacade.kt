@@ -82,9 +82,11 @@ class PlaybackControllerFacade(
         if (requested && positionJob == null) {
             positionJob = scope.launch {
                 while (currentCoroutineContext().isActive) {
-                    val position = player.snapshot.positionMs.coerceAtLeast(0L)
+                    val position = player.currentPositionMs.coerceAtLeast(0L)
                     mutablePositionMs.value = position
-                    mutableState.update { current -> current.copy(positionMs = position) }
+                    mutableState.update { current ->
+                        if (current.positionMs == position) current else current.copy(positionMs = position)
+                    }
                     delay(positionIntervalMs)
                 }
             }
@@ -212,7 +214,7 @@ class PlaybackControllerFacade(
     }
 
     suspend fun editQueue(action: String, trackId: String?): Boolean = commandMutex.withLock {
-        if (action !in setOf("shuffle", "remove", "clearPending")) return@withLock invalidCommand()
+        if (action !in QUEUE_EDIT_ACTIONS) return@withLock invalidCommand()
         runCommand { check(queueCommands.editQueue(action, trackId)) { "Queue edit unavailable" } }
     }
 
@@ -440,6 +442,7 @@ class PlaybackControllerFacade(
         const val LYRICS_LOADING_INDICATOR_DELAY_MS = 150L
         const val LYRICS_RETRY_COUNT = 1
         const val LYRICS_RETRY_DELAY_MS = 350L
+        val QUEUE_EDIT_ACTIONS = setOf("shuffle", "remove", "clearPending")
         val SOUND_EFFECT_PRESETS = setOf("off", "bass", "vocal", "live")
     }
 }

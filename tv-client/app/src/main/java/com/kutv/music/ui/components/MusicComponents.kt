@@ -88,7 +88,7 @@ fun HeroMusicCard(
             Box(
                 Modifier
                     .size(120.dp)
-                    .clip(RoundedCornerShape(TvRadius.MD))
+                    .clip(glassShape)
                     .background(glass.surfaceQuiet)
             ) {
                 AsyncArtwork(track.artworkUri, Modifier.fillMaxSize())
@@ -134,7 +134,7 @@ fun MediaPosterCard(
     badge: String? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
-    val artworkShape = if (circularArtwork) CircleShape else RoundedCornerShape(TvRadius.MD)
+    val artworkShape = if (circularArtwork) CircleShape else glassShape
     var cardFocused by remember { mutableStateOf(false) }
     val hasSubtitle = !subtitle.isNullOrBlank()
     GlassAction(
@@ -234,6 +234,10 @@ fun TrackRow(
     val current = isCurrent ?: highlight.matches(track)
     val playing = isPlaying ?: (current && highlight.isPlaying)
     val actions = LocalSongActions.current.takeIf { inlineActions }
+    val artistsText = remember(track.artists) { track.artists.joinToString(" · ") }
+    val durationText = remember(track.durationMs) {
+        if (track.durationMs > 0) clockTime(track.durationMs) else "—"
+    }
     val main = remember(track.id) { FocusRequester() }
     val first = remember(track.id) { FocusRequester() }
     val manager = LocalFocusManager.current
@@ -244,7 +248,7 @@ fun TrackRow(
         val liked = track.favoriteKey() in actions.favorites
         TvQuickActionDialog(
             title = track.displayTitle(),
-            subtitle = track.artists.joinToString(" · "),
+            subtitle = artistsText,
             items = buildList {
                 add(TvQuickMenuItem("立即播放", emphasized = true) { onClick() })
                 add(TvQuickMenuItem("下一首播放") { actions.enqueue(track) })
@@ -299,7 +303,7 @@ fun TrackRow(
                 Box(
                     Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(TvRadius.SM))
+                        .clip(smallShape)
                         .background(glass.surfaceRaised)
                 ) {
                     AsyncArtwork(track.artworkUri, Modifier.fillMaxSize())
@@ -317,7 +321,7 @@ fun TrackRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = track.artists.joinToString(" · "),
+                        text = artistsText,
                         color = glass.secondary,
                         fontSize = TvType.Body,
                         lineHeight = TvType.BodyLine,
@@ -328,7 +332,7 @@ fun TrackRow(
                 Spacer(Modifier.width(TvSpace.SM))
                 if (actions != null) Spacer(Modifier.width(actionsWidth))
                 Text(
-                    text = if (track.durationMs > 0) clockTime(track.durationMs) else "—",
+                    text = durationText,
                     modifier = if (actions != null) Modifier.width(durationWidth) else Modifier,
                     maxLines = 1,
                     textAlign = TextAlign.End,

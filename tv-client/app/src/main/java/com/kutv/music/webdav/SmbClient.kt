@@ -28,7 +28,7 @@ import java.util.Properties
  */
 class SmbClient {
 
-    fun createContext(account: WebDavAccount): CIFSContext {
+    private val baseConfiguration: PropertyConfiguration by lazy {
         val props = Properties().apply {
             put("jcifs.smb.client.minVersion", "SMB202")
             put("jcifs.smb.client.maxVersion", "SMB311")
@@ -38,11 +38,15 @@ class SmbClient {
             put("jcifs.smb.client.dfs.disabled", "true")
             put("jcifs.resolveOrder", "DNS")
         }
-        val base = try {
-            BaseContext(PropertyConfiguration(props))
+        try {
+            PropertyConfiguration(props)
         } catch (_: Exception) {
-            BaseContext(PropertyConfiguration(Properties()))
+            PropertyConfiguration(Properties())
         }
+    }
+
+    fun createContext(account: WebDavAccount): CIFSContext {
+        val base = BaseContext(baseConfiguration)
         val user = account.username.trim()
         val pass = account.password
         return if (user.isEmpty() && pass.isEmpty()) {
@@ -251,7 +255,7 @@ class SmbClient {
             val length = runCatching { file.length() }.getOrDefault(0L)
             if (length > maxBytes) return null
             file.inputStream.use { stream ->
-                val buffer = ByteArray(4096)
+                val buffer = ByteArray(READ_BUFFER_BYTES)
                 val out = ByteArrayOutputStream()
                 var total = 0
                 while (true) {
@@ -272,5 +276,6 @@ class SmbClient {
     private companion object {
         const val MAX_LYRIC_BYTES = 512 * 1024
         const val MAX_COVER_BYTES = 5 * 1024 * 1024
+        const val READ_BUFFER_BYTES = 32 * 1024
     }
 }

@@ -15,12 +15,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -100,14 +102,18 @@ fun ShimmerBox(
     Box(
         modifier
             .clip(shape)
-            .drawBehind {
-                val shift = -300f + 1200f * progress.value
+            .drawWithCache {
                 val brush = Brush.linearGradient(
                     colors = listOf(base, highlight, base),
-                    start = Offset(shift - 240f, 0f),
-                    end = Offset(shift, 120f),
+                    start = Offset(-240f, 0f),
+                    end = Offset(0f, 120f),
                 )
-                drawRect(brush)
+                onDrawBehind {
+                    val shift = -300f + 1200f * progress.value
+                    translate(left = shift) {
+                        drawRect(brush, topLeft = Offset(-shift, 0f), size = size)
+                    }
+                }
             },
     )
 }
@@ -331,7 +337,7 @@ fun TvQuickActionDialog(
             Modifier.fillMaxSize().background(glass.scrim),
             contentAlignment = Alignment.Center,
         ) {
-            val shape = RoundedCornerShape(TvRadius.Dialog)
+            val shape = dialogShape
             Column(
                 Modifier
                     .widthIn(min = 380.dp, max = 500.dp)

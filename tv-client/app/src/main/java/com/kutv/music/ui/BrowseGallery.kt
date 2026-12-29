@@ -298,10 +298,10 @@ private fun HomeGallery(
         if (lists.isNotEmpty()) item("playlists") {
             CardShelf("灵感乐辑", lists, "home-list", daily.isEmpty(), anchor, open)
         }
-        if (newSongs.isNotEmpty()) item("songs") {
+        if (newSongs.isNotEmpty()) item("songs", contentType = "song_shelf") {
             ShelfTitle("新声首发")
             ShelfRow {
-                itemsIndexed(newSongs, key = { _, song -> song.id }) { index, song ->
+                itemsIndexed(newSongs, key = { _, song -> song.id }, contentType = { _, _ -> "poster" }) { index, song ->
                     MusicArtworkCard(
                         track = song,
                         onClick = { play(song, newSongs) },
@@ -334,6 +334,10 @@ private fun HomeGallery(
     }
 }
 
+private val chartFallbackScrim = Brush.verticalGradient(
+    listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+)
+
 @Composable
 private fun QuickCard(label: String, title: String, image: String, modifier: Modifier, click: () -> Unit) {
     GlassAction(
@@ -346,13 +350,12 @@ private fun QuickCard(label: String, title: String, image: String, modifier: Mod
             Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM, vertical = TvSpace.XS),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val quickThumbShape = RoundedCornerShape(TvRadius.SM)
             AsyncArtwork(
                 image,
                 Modifier
                     .size(50.dp)
-                    .border(1.dp, glass.hairline, quickThumbShape)
-                    .clip(quickThumbShape),
+                    .border(1.dp, glass.hairline, smallShape)
+                    .clip(smallShape),
             )
             Column(
                 Modifier.padding(start = TvSpace.SM, end = TvSpace.XS),
@@ -443,14 +446,14 @@ private fun DiscoveryGallery(
         contentPadding = browsePadding(),
         verticalArrangement = Arrangement.spacedBy(TvSpace.LG),
     ) {
-        item("charts") {
+        item("charts", contentType = "chart_shelf") {
             if (charts.isEmpty()) {
                 if (!feeds.galleryReady) PosterShelfSkeleton("官方榜单", count = 4)
                 return@item
             }
             ShelfTitle("官方榜单")
             ShelfRow(posters) {
-                itemsIndexed(charts, key = { _, c -> c.id }) { i, c ->
+                itemsIndexed(charts, key = { _, c -> c.id }, contentType = { _, _ -> "chart" }) { i, c ->
                     val tag = "chart-" + i
                     var artFailed by remember(c.artworkUrl) { mutableStateOf(c.artworkUrl.isBlank()) }
                     GlassAction(
@@ -469,11 +472,7 @@ private fun DiscoveryGallery(
                                     artFailed = !loaded && failed
                                 }
                                 if (artFailed) {
-                                    Box(
-                                        Modifier.fillMaxSize().background(
-                                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))
-                                        )
-                                    )
+                                    Box(Modifier.fillMaxSize().background(chartFallbackScrim))
                                     Text(
                                         text = c.title,
                                         modifier = Modifier
@@ -536,8 +535,9 @@ private fun DiscoveryGallery(
                     )
                 }
             }
+            val categoryOptions = remember(categories) { listOf<PlaylistCategory?>(null) + categories }
             ShelfRow {
-                items(listOf<PlaylistCategory?>(null) + categories, key = { it?.id ?: -1 }) { option ->
+                items(categoryOptions, key = { it?.id ?: -1 }, contentType = { "category_chip" }) { option ->
                     val isSelected = option?.id == category
                     GlassButton(
                         onClick = { category = option?.id },
@@ -578,7 +578,7 @@ private fun DiscoveryGallery(
                 }
             }
         }
-        items(grid, key = { "grid-" + it.first().id }) { row ->
+        items(grid, key = { "grid-" + it.first().id }, contentType = { "poster_row" }) { row ->
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM),
                 horizontalArrangement = Arrangement.spacedBy(TvSpace.LG),
@@ -637,7 +637,7 @@ private fun RadioShelf(
                 )
             }
         }
-        itemsIndexed(stations, key = { _, s -> s.id }) { i, s ->
+        itemsIndexed(stations, key = { _, s -> s.id }, contentType = { _, _ -> "poster" }) { i, s ->
             val isFirst = first && onPlayPrivateFm == null && i == 0
             CoverTile(
                 title = s.title,
@@ -663,7 +663,7 @@ private fun CardShelf(
 ) {
     ShelfTitle(title)
     ShelfRow {
-        itemsIndexed(cards, key = { _, c -> c.id }) { i, c ->
+        itemsIndexed(cards, key = { _, c -> c.id }, contentType = { _, _ -> "poster" }) { i, c ->
             val tag = "$prefix-${c.id}"
             CoverTile(
                 title = c.title,

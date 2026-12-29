@@ -44,6 +44,15 @@ import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 
+private val letterKeyboardRows = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".chunked(7)
+private val digitKeyboardRows = "1234567890".chunked(7)
+private val searchCategories = listOf(
+    SearchCategory.SONG to "歌曲",
+    SearchCategory.ARTIST to "歌手",
+    SearchCategory.ALBUM to "专辑",
+    SearchCategory.PLAYLIST to "歌单",
+)
+
 @Composable
 internal fun RepositorySearchScreen(
     repository: MusicRepository,
@@ -188,7 +197,7 @@ internal fun RepositorySearchScreen(
                         .fillMaxWidth()
                         .heightIn(min = 40.dp)
                         .focusRequester(field)
-                        .quietSurface(RoundedCornerShape(TvRadius.MD), selected = true)
+                        .quietSurface(glassShape, selected = true)
                         .padding(horizontal = TvSpace.SM, vertical = 9.dp),
                     singleLine = true,
                     textStyle = TextStyle(color = glass.ink, fontSize = TvType.Title),
@@ -205,7 +214,7 @@ internal fun RepositorySearchScreen(
                         .contentEdges(first = true, entry = false),
                     size = FocusSize.ROW,
                     surfaceStyle = SurfaceStyle.RAISED,
-                    shapeOverride = RoundedCornerShape(TvRadius.MD),
+                    shapeOverride = glassShape,
                 ) {
                     Box(
                         Modifier.fillMaxWidth().padding(horizontal = TvSpace.SM, vertical = 9.dp),
@@ -223,8 +232,7 @@ internal fun RepositorySearchScreen(
             }
 
             // 7 列网格键盘：固定 4 行高度避免切换 ABC/123 时下方区域跳动，首焦保持在 key-A
-            val keys = if (digits) "1234567890" else "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-            val rows = keys.chunked(7)
+            val rows = if (digits) digitKeyboardRows else letterKeyboardRows
             for (row in 0 until 4) {
                 val letters = rows.getOrNull(row).orEmpty()
                 if (letters.isEmpty()) {
@@ -326,7 +334,7 @@ internal fun RepositorySearchScreen(
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(searchHistory, key = { it }) { item ->
+                    items(searchHistory, key = { it }, contentType = { "history_chip" }) { item ->
                         GlassAction(
                             onClick = { searchFor(item) },
                             modifier = Modifier
@@ -361,13 +369,7 @@ internal fun RepositorySearchScreen(
                 }
             }.focusGroup()) {
             Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.XS)) {
-                val categories = listOf(
-                    SearchCategory.SONG to "歌曲",
-                    SearchCategory.ARTIST to "歌手",
-                    SearchCategory.ALBUM to "专辑",
-                    SearchCategory.PLAYLIST to "歌单",
-                )
-                categories.forEach { (type, label) ->
+                searchCategories.forEach { (type, label) ->
                     val active = type == category
                     GlassAction(
                         onClick = { category = type },
@@ -455,12 +457,13 @@ internal fun RepositorySearchScreen(
                             Box(Modifier.fillMaxSize()) { footer() }
                         } else {
                             val continuation = nextCursor?.let { TrackPageContinuation(it, loadSongPage) }
+                            val distinctSongs = remember(songs) { songs.distinctBy(Track::id) }
                             LazyColumn(
                                 Modifier.fillMaxSize().fadingListEdges(),
                                 contentPadding = browsePadding(),
                                 verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
                             ) {
-                                itemsIndexed(songs.distinctBy(Track::id), key = { _, t -> t.id }) { i, t ->
+                                itemsIndexed(distinctSongs, key = { _, t -> t.id }, contentType = { _, _ -> "track" }) { i, t ->
                                     TrackRow(
                                         index = i,
                                         track = t,
@@ -468,10 +471,10 @@ internal fun RepositorySearchScreen(
                                             recordHistory(term)
                                             onPlay(t, songs, continuation)
                                         },
-                                        modifier = Modifier.contentEdges(last = i == songs.lastIndex && footer == null),
+                                        modifier = Modifier.contentEdges(last = i == distinctSongs.lastIndex && footer == null),
                                     )
                                 }
-                                if (footer != null) item { footer() }
+                                if (footer != null) item(contentType = "footer") { footer() }
                             }
                         }
                     }

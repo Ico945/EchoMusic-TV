@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.Flow
 interface PlayerPort : AutoCloseable {
     val events: Flow<PlayerPortEvent>
     val snapshot: PlayerPortSnapshot
+    val currentPositionMs: Long
+        get() = snapshot.positionMs
 
     fun play()
     fun pause()

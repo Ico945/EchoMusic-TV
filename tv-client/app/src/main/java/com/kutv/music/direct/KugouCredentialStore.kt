@@ -35,16 +35,24 @@ class MemoryKugouCredentialStore : KugouCredentialStore {
     }
 }
 
-class EncryptedKugouCredentialStore(context: Context) : KugouCredentialStore {
+class EncryptedKugouCredentialStore(
+    context: Context,
+    masterKey: MasterKey = MasterKey.Builder(context.applicationContext)
+        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+        .build(),
+) : KugouCredentialStore {
     private val preferences = EncryptedSharedPreferences.create(
         context.applicationContext,
         FILE,
-        MasterKey.Builder(context.applicationContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build(),
+        masterKey,
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
+    private val cacheLock = Any()
+    @Volatile
+    private var cacheLoaded = false
+    @Volatile
+    private var cachedEnvelope: CredentialEnvelope? = null
 
     override fun loadCredentials(): KugouCredentials? = loadEnvelope()?.credentials
 
@@ -61,24 +69,43 @@ class EncryptedKugouCredentialStore(context: Context) : KugouCredentialStore {
 
     @SuppressLint("UseKtx") // commit() failure must be observable for credential durability.
     override fun clear() {
-        check(preferences.edit().remove(KEY_ENVELOPE).commit()) { "Unable to clear KuGou credentials" }
+        synchronized(cacheLock) {
+            check(preferences.edit().remove(KEY_ENVELOPE).commit()) { "Unable to clear KuGou credentials" }
+            cachedEnvelope = null
+            cacheLoaded = true
+        }
     }
 
     @SuppressLint("UseKtx") // apply() is intentional for disposable corrupt data.
     private fun loadEnvelope(): CredentialEnvelope? {
-        val raw = preferences.getString(KEY_ENVELOPE, null) ?: return null
-        return runCatching { decode(raw) }.getOrElse {
-            // apply() updates the in-memory view immediately; a corrupt value
-            // does not require the durability guarantee used for valid auth.
-            preferences.edit().remove(KEY_ENVELOPE).apply()
-            null
+        if (cacheLoaded) return cachedEnvelope
+        return synchronized(cacheLock) {
+            if (cacheLoaded) return cachedEnvelope
+            val raw = preferences.getString(KEY_ENVELOPE, null)
+            val decoded = if (raw == null) {
+                null
+            } else {
+                runCatching { decode(raw) }.getOrElse {
+                    // apply() updates the in-memory view immediately; a corrupt value
+                    // does not require the durability guarantee used for valid auth.
+                    preferences.edit().remove(KEY_ENVELOPE).apply()
+                    null
+                }
+            }
+            cachedEnvelope = decoded
+            cacheLoaded = true
+            decoded
         }
     }
 
     @SuppressLint("UseKtx") // commit() failure must be observable before auth success returns.
     private fun writeEnvelope(envelope: CredentialEnvelope) {
-        check(preferences.edit().putString(KEY_ENVELOPE, encode(envelope)).commit()) {
-            "Unable to persist KuGou credentials"
+        synchronized(cacheLock) {
+            check(preferences.edit().putString(KEY_ENVELOPE, encode(envelope)).commit()) {
+                "Unable to persist KuGou credentials"
+            }
+            cachedEnvelope = envelope
+            cacheLoaded = true
         }
     }
 

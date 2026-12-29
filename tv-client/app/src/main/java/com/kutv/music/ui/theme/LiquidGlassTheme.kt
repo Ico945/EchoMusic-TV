@@ -3,14 +3,15 @@ package com.kutv.music.ui.theme
 import android.annotation.SuppressLint
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -108,18 +109,24 @@ fun LiquidGlassTheme(content: @Composable () -> Unit) {
             surface = colors.solid, onSurface = colors.ink,
         )
     }
+    val setAppearance = remember(prefs) {
+        { choice: Appearance ->
+            appearance = choice
+            prefs.edit().putString("mode", choice.name).apply()
+        }
+    }
+    val setFontScale = remember(prefs) {
+        { choice: FontScale ->
+            fontScale = choice
+            prefs.edit().putString("fontScale", choice.name).apply()
+        }
+    }
     CompositionLocalProvider(
         LocalColors provides colors,
         LocalAppearance provides appearance,
-        LocalSetAppearance provides { choice ->
-            appearance = choice
-            prefs.edit().putString("mode", choice.name).apply()
-        },
+        LocalSetAppearance provides setAppearance,
         LocalFontScale provides fontScale,
-        LocalSetFontScale provides { choice ->
-            fontScale = choice
-            prefs.edit().putString("fontScale", choice.name).apply()
-        },
+        LocalSetFontScale provides setFontScale,
         LocalDensity provides scaledDensity,
         LocalBringIntoViewSpec provides defaultScroll,
     ) {
@@ -154,8 +161,13 @@ private fun swatches(pixels: IntArray): List<Color>? {
             histogram[r * 256 + g * 16 + b]++
         }
     }
+    val nonEmptyBins = ArrayList<Int>()
+    for (bin in histogram.indices) {
+        if (histogram[bin] > 0) nonEmptyBins.add(bin)
+    }
+    nonEmptyBins.sortByDescending { histogram[it] }
     val chosen = mutableListOf<Color>()
-    for (bin in histogram.indices.filter { histogram[it] > 0 }.sortedByDescending { histogram[it] }) {
+    for (bin in nonEmptyBins) {
         val color = Color((bin shr 8) / 15f, (bin shr 4 and 15) / 15f, (bin and 15) / 15f)
         if (chosen.all {
                 kotlin.math.abs(it.red - color.red) +
@@ -197,6 +209,9 @@ internal fun albumPalette(artwork: String?): List<Color> {
             val bmp = result.drawable?.toBitmap(32, 32) ?: return@withContext null
             val pixels = IntArray(1024)
             bmp.getPixels(pixels, 0, 32, 0, 0, 32, 32)
+            if ((result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap !== bmp) {
+                bmp.recycle()
+            }
             swatches(pixels)?.also { palette -> albumPaletteCache.put(key, palette) }
         }
     }
@@ -204,6 +219,8 @@ internal fun albumPalette(artwork: String?): List<Color> {
 }
 
 internal val LocalAlbumAccent = compositionLocalOf { Appearance.DARK.colors(true).ambient.first() }
+
+private val ambientColorSpec = tween<Color>(TvMotion.AmbientMs)
 
 @Composable
 internal fun AmbientBackground(target: List<Color>, stage: Boolean = false) {
@@ -214,31 +231,56 @@ internal fun AmbientBackground(target: List<Color>, stage: Boolean = false) {
             swatch.copy(alpha = if (stage) 0.82f else 0.53f).compositeOver(colors.ambient[index])
         }
     }
-    val spec = tween<Color>(TvMotion.AmbientMs)
-    val first = animateColorAsState(tints[0], spec, label = "artwork-left")
-    val second = animateColorAsState(tints[1], spec, label = "artwork-right")
-    val third = animateColorAsState(tints[2], spec, label = "artwork-bottom")
-    Canvas(Modifier.fillMaxSize().graphicsLayer()) {
-        drawRect(colors.base)
-        // Keep the right-hand lyric column quieter than the light behind the record.
-        val strength = if (colors.dark) 1f else 0.40f
-        fun bloom(color: Color, x: Float, y: Float, radius: Float, opacity: Float) {
-            drawRect(
-                Brush.radialGradient(
-                    listOf(color.copy(alpha = opacity * strength), color.copy(alpha = 0f)),
-                    Offset(size.width * x, size.height * y),
-                    size.width * radius,
-                )
-            )
-        }
-        if (stage) {
-            bloom(first.value, 0.22f, 0.24f, 0.54f, 0.55f)
-            bloom(second.value, 0.56f, 1.12f, 0.64f, 0.30f)
-            bloom(third.value, 0.98f, -0.08f, 0.58f, 0.24f)
-        } else {
-            bloom(first.value, 0.04f, 0.02f, 0.66f, 0.31f)
-            bloom(second.value, 0.95f, 0.04f, 0.52f, 0.24f)
-            bloom(third.value, 0.48f, 1.14f, 0.64f, 0.20f)
-        }
-    }
+    val first = animateColorAsState(tints[0], ambientColorSpec, label = "artwork-left")
+    val second = animateColorAsState(tints[1], ambientColorSpec, label = "artwork-right")
+    val third = animateColorAsState(tints[2], ambientColorSpec, label = "artwork-bottom")
+    Spacer(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer()
+            .drawWithCache {
+                // Keep the right-hand lyric column quieter than the light behind the record.
+                val strength = if (colors.dark) 1f else 0.40f
+                val w = size.width
+                val h = size.height
+                val c1 = Offset(w * if (stage) 0.22f else 0.04f, h * if (stage) 0.24f else 0.02f)
+                val r1 = w * if (stage) 0.54f else 0.66f
+                val o1 = (if (stage) 0.55f else 0.31f) * strength
+                val c2 = Offset(w * if (stage) 0.56f else 0.95f, h * if (stage) 1.12f else 0.04f)
+                val r2 = w * if (stage) 0.64f else 0.52f
+                val o2 = (if (stage) 0.30f else 0.24f) * strength
+                val c3 = Offset(w * if (stage) 0.98f else 0.48f, h * if (stage) -0.08f else 1.14f)
+                val r3 = w * if (stage) 0.58f else 0.64f
+                val o3 = (if (stage) 0.24f else 0.20f) * strength
+
+                var color1 = Color.Unspecified
+                var brush1: Brush? = null
+                var color2 = Color.Unspecified
+                var brush2: Brush? = null
+                var color3 = Color.Unspecified
+                var brush3: Brush? = null
+
+                onDrawBehind {
+                    drawRect(colors.base)
+                    val v1 = first.value
+                    if (v1 != color1 || brush1 == null) {
+                        color1 = v1
+                        brush1 = Brush.radialGradient(listOf(v1.copy(alpha = o1), v1.copy(alpha = 0f)), c1, r1)
+                    }
+                    val v2 = second.value
+                    if (v2 != color2 || brush2 == null) {
+                        color2 = v2
+                        brush2 = Brush.radialGradient(listOf(v2.copy(alpha = o2), v2.copy(alpha = 0f)), c2, r2)
+                    }
+                    val v3 = third.value
+                    if (v3 != color3 || brush3 == null) {
+                        color3 = v3
+                        brush3 = Brush.radialGradient(listOf(v3.copy(alpha = o3), v3.copy(alpha = 0f)), c3, r3)
+                    }
+                    drawRect(brush1!!)
+                    drawRect(brush2!!)
+                    drawRect(brush3!!)
+                }
+            },
+    )
 }

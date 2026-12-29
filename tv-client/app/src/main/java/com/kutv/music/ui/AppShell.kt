@@ -19,6 +19,14 @@ import com.kutv.music.ui.theme.TvSpace
 import com.kutv.music.ui.theme.albumPalette
 import kotlinx.coroutines.flow.StateFlow
 
+internal fun isPlayerShortcutKey(keyCode: Int): Boolean = when (keyCode) {
+    RemoteKey.KEYCODE_MENU,
+    RemoteKey.KEYCODE_INFO,
+    RemoteKey.KEYCODE_CAPTIONS,
+    -> true
+    else -> false
+}
+
 @Composable
 internal fun AppShell(
     focus: ShellFocus,
@@ -82,11 +90,7 @@ internal fun AppShell(
                 .fillMaxSize()
                 .onPreviewKeyEvent { keyEvent ->
                     val native = keyEvent.nativeKeyEvent
-                    val isShortcut = native.keyCode in setOf(
-                        RemoteKey.KEYCODE_MENU,
-                        RemoteKey.KEYCODE_INFO,
-                        RemoteKey.KEYCODE_CAPTIONS,
-                    )
+                    val isShortcut = isPlayerShortcutKey(native.keyCode)
                     if (nowPlaying != null && !loginVisible &&
                         native.action == RemoteKey.ACTION_DOWN &&
                         native.repeatCount == 0 &&

@@ -11,12 +11,26 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
+import com.kutv.music.ui.theme.GlassColors
 import com.kutv.music.ui.theme.glass
 
 private fun normalizeArtworkModel(raw: String?): String? =
     raw?.trim()?.takeUnless {
         it.isEmpty() || it.substringBefore('?').endsWith("/soft/collection/default.jpg", ignoreCase = true)
     }
+
+private val noteArtworkCache = object : LinkedHashMap<GlassColors, Painter>(4, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<GlassColors, Painter>?): Boolean = size > 4
+}
+
+private fun sharedNoteArtwork(colors: GlassColors): Painter = synchronized(noteArtworkCache) {
+    noteArtworkCache.getOrPut(colors) {
+        NoteArtwork(
+            Brush.linearGradient(listOf(colors.accent.copy(alpha = 0.20f), colors.bottom, colors.top)),
+            colors.secondary,
+        )
+    }
+}
 
 @Composable
 fun AsyncArtwork(
@@ -26,14 +40,9 @@ fun AsyncArtwork(
     onStateChanged: ((loaded: Boolean, failed: Boolean) -> Unit)? = null,
 ) {
     val colors = glass
-    val fallback = remember(colors) {
-        NoteArtwork(
-            Brush.linearGradient(listOf(colors.accent.copy(alpha = 0.20f), colors.bottom, colors.top)),
-            colors.secondary,
-        )
-    }
-    val primary = normalizeArtworkModel(url)
-    val backup = normalizeArtworkModel(fallbackUrl)
+    val fallback = remember(colors) { sharedNoteArtwork(colors) }
+    val primary = remember(url) { normalizeArtworkModel(url) }
+    val backup = remember(fallbackUrl) { normalizeArtworkModel(fallbackUrl) }
     var useFallback by remember(primary, backup) { mutableStateOf(primary == null && backup != null) }
     val activeModel = if (useFallback) backup else primary
 

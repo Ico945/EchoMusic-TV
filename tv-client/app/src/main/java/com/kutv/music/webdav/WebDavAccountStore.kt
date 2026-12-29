@@ -51,13 +51,16 @@ class MemoryWebDavAccountStore(
     }
 }
 
-class EncryptedWebDavAccountStore(context: Context) : WebDavAccountStore {
+class EncryptedWebDavAccountStore(
+    context: Context,
+    masterKey: MasterKey = MasterKey.Builder(context.applicationContext)
+        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+        .build(),
+) : WebDavAccountStore {
     private val preferences = EncryptedSharedPreferences.create(
         context.applicationContext,
         FILE,
-        MasterKey.Builder(context.applicationContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build(),
+        masterKey,
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )

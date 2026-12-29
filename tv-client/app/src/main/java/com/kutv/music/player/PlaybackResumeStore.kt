@@ -29,13 +29,16 @@ interface PlaybackResumeStore {
 // already run on the dedicated IO writer, and the final service flush relies on
 // synchronous commit ordering; apply() would weaken that guarantee.
 @SuppressLint("ApplySharedPref", "UseKtx")
-class EncryptedPlaybackResumeStore(context: Context) : PlaybackResumeStore {
+class EncryptedPlaybackResumeStore(
+    context: Context,
+    masterKey: MasterKey = MasterKey.Builder(context.applicationContext)
+        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+        .build(),
+) : PlaybackResumeStore {
     private val preferences = EncryptedSharedPreferences.create(
         context.applicationContext,
         FILE,
-        MasterKey.Builder(context.applicationContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build(),
+        masterKey,
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
@@ -95,6 +98,15 @@ internal class PlaybackResumeWriter(
             if (closed) return
             closed = true
             write(finalState)
+            updates.close()
+            job.cancel()
+        }
+    }
+
+    fun closeWithoutSaving() {
+        synchronized(writeLock) {
+            if (closed) return
+            closed = true
             updates.close()
             job.cancel()
         }

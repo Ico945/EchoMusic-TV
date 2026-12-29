@@ -102,7 +102,7 @@ internal fun QueuePane(
             contentPadding = PaddingValues(TvSpace.SM),
             verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
         ) {
-            itemsIndexed(tracks, key = { i, t -> "${t.id}-$i" }) { index, track ->
+            itemsIndexed(tracks, key = { i, t -> "${t.id}-$i" }, contentType = { _, _ -> "queue_track" }) { index, track ->
                 val rowFocus = remember { FocusRequester() }
                 val removeFocus = remember { FocusRequester() }
                 val active = index == current

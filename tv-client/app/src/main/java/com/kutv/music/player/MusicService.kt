@@ -27,6 +27,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Media3 播放服务（阶段 1.5 · A2：控制器策略收敛到 SessionAccessPolicy 纯函数）。
@@ -181,29 +182,32 @@ class MusicService : MediaLibraryService() {
                 ): Boolean = MusicSessionCommandPolicy.consumesMediaButton(ownership)
             },
         ).build()
-        val storedResume = runCatching(resumeStore::load).getOrElse {
-            android.util.Log.w("KU·TV", "playback_resume_read_failed")
-            null
-        }
-        val restoreRequest = if (storedResume != null) {
-            // DirectApi keeps the source binding used by lyrics and retry in memory.
-            // Rehydrate it before MediaController/Facade observes the restored item.
-            AppGraph.directApi.rememberTracks(storedResume.queue.map(QueueTrack::toDomainTrack))
-            sessionPlayer.repeatMode = storedResume.repeatMode
-            coordinator.restorePaused(
-                queue = storedResume.queue,
-                startIndex = storedResume.currentIndex,
-                positionMs = storedResume.positionMs,
-            )
-        } else null
         playbackResumeSnapshotJob = serviceScope.launch {
+            val storedResume = withContext(Dispatchers.IO) {
+                runCatching(resumeStore::load).getOrElse {
+                    android.util.Log.w("KU·TV", "playback_resume_read_failed")
+                    null
+                }
+            }
+            val alreadyActive = coordinator.snapshot.value.queue.isNotEmpty() || player.mediaItemCount > 0
+            val restoreRequest = if (storedResume != null && !alreadyActive) {
+                // DirectApi keeps the source binding used by lyrics and retry in memory.
+                // Rehydrate it before MediaController/Facade observes the restored item.
+                AppGraph.directApi.rememberTracks(storedResume.queue.map(QueueTrack::toDomainTrack))
+                sessionPlayer.repeatMode = storedResume.repeatMode
+                coordinator.restorePaused(
+                    queue = storedResume.queue,
+                    startIndex = storedResume.currentIndex,
+                    positionMs = storedResume.positionMs,
+                )
+            } else null
             val initialRestoreSucceeded = try {
                 restoreRequest?.await() ?: true
             } catch (_: PlaybackCommandSupersededException) {
                 false
             }
             playbackResumeReady = true
-            if (!initialRestoreSucceeded && storedResume != null) {
+            if (!initialRestoreSucceeded && storedResume != null && !alreadyActive) {
                 playbackResumeRetryJob = serviceScope.launch {
                     retryPlaybackResume(player, coordinator, storedResume)
                 }
@@ -213,10 +217,11 @@ class MusicService : MediaLibraryService() {
             }
         }
         playbackResumeTickerJob = serviceScope.launch {
-            restoreRequest?.join()
             while (true) {
                 delay(PLAYBACK_RESUME_INTERVAL_MS)
-                submitPlaybackResume(player, coordinator)
+                if (playbackResumeReady && player.isPlaying) {
+                    submitPlaybackResume(player, coordinator)
+                }
             }
         }
     }
@@ -229,12 +234,16 @@ class MusicService : MediaLibraryService() {
         playbackResumeTickerJob = null
         playbackResumeRetryJob?.cancel()
         playbackResumeRetryJob = null
-        val finalResume = playbackPlayer?.let { player ->
-            queueCoordinator?.let { coordinator ->
-                createPlaybackResumeState(player, coordinator.snapshot.value)
+        if (playbackResumeReady) {
+            val finalResume = playbackPlayer?.let { player ->
+                queueCoordinator?.let { coordinator ->
+                    createPlaybackResumeState(player, coordinator.snapshot.value)
+                }
             }
+            playbackResumeWriter?.closeAndSave(finalResume)
+        } else {
+            playbackResumeWriter?.closeWithoutSaving()
         }
-        playbackResumeWriter?.closeAndSave(finalResume)
         playbackResumeWriter = null
         playbackResumeIoScope?.cancel()
         playbackResumeIoScope = null

@@ -6,6 +6,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object KugouTrackMapper {
+    private val ARTIST_SPLIT_REGEX = Regex("[、,，;；/]")
+    private val NUMERIC_SENTINEL_REGEX = Regex("^-?[0-9]+$")
+    private val VALID_MV_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,120}$")
+    private val SUPPORTED_QUALITIES = setOf("128", "320", "flac", "hires")
+    private val DEFAULT_QUALITIES = listOf("128")
+    private val UNKNOWN_ARTISTS = listOf("未知歌手")
+
     private val containers = listOf(
         "songs",
         "song_list",
@@ -44,7 +51,7 @@ object KugouTrackMapper {
         } else rawTitle
         // Trust structured names for groups such as AC/DC. Keep uncredited collaborators
         // when only the lead artist has a structured entry.
-        val names = artistText.split(Regex("[、,，;；/]")).map(String::trim).filter(String::isNotBlank)
+        val names = artistText.split(ARTIST_SPLIT_REGEX).map(String::trim).filter(String::isNotBlank)
         val artists = when {
             credits.isEmpty() -> names
             credits.size == 1 && artistText.trim() == credits.keys.first() -> credits.keys.toList()
@@ -78,26 +85,25 @@ object KugouTrackMapper {
             .let { if (it.startsWith("http://")) "https://${it.removePrefix("http://")}" else it }
         val lyricId = (firstString(raw, "lyric_id", "lyrics_id", "ksc_id")
             ?: audio?.let { firstString(it, "lyric_id", "lyrics_id", "ksc_id") })
-            ?.trim()
             ?.takeIf { value ->
-                value.isNotBlank() && (!value.matches(Regex("^-?[0-9]+$")) || value.toBigInteger().signum() > 0)
+                value.isNotBlank() && (!value.matches(NUMERIC_SENTINEL_REGEX) || value.toBigInteger().signum() > 0)
             }
         val mvId = sequenceOf(raw, audio, base).filterNotNull().flatMap { source ->
             sequenceOf("mv_id", "video_id").mapNotNull { firstString(source, it)?.trim()?.removePrefix("mv:") }
         }
             .firstOrNull { value ->
-                value.matches(Regex("^[A-Za-z0-9_-]{1,120}$")) &&
+                value.matches(VALID_MV_ID_REGEX) &&
                     // Zero/negative numeric sentinels mean no video, not MV 0.
-                    (!value.matches(Regex("^-?[0-9]+$")) || value.toBigInteger().signum() > 0)
+                    (!value.matches(NUMERIC_SENTINEL_REGEX) || value.toBigInteger().signum() > 0)
             }
         val qualities = raw.optJSONArray("qualities")?.stringValues()
-            ?.filter { it in setOf("128", "320", "flac", "hires") }
+            ?.filter { it in SUPPORTED_QUALITIES }
             .orEmpty()
-            .ifEmpty { listOf("128") }
+            .ifEmpty { DEFAULT_QUALITIES }
         return Track(
             id = id,
             title = title.ifBlank { "未命名歌曲" },
-            artists = artists.ifEmpty { listOf("未知歌手") },
+            artists = artists.ifEmpty { UNKNOWN_ARTISTS },
             album = album,
             artworkUri = image,
             durationMs = durationMs,

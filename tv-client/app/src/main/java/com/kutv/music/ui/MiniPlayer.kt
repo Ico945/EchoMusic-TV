@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -14,7 +15,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
@@ -81,7 +85,7 @@ internal fun MiniPlayer(
                 Box(
                     Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(TvRadius.SM))
+                        .clip(smallShape)
                         .background(glass.surfaceRaised)
                 ) {
                     AsyncArtwork(track.artworkUri, Modifier.fillMaxSize())
@@ -142,27 +146,47 @@ private fun RowScope.MiniPlayerProgress(
     durationMs: Long,
     modifier: Modifier = Modifier,
 ) {
-    val activePos = if (positionFlow != null) {
-        positionFlow.collectAsStateWithLifecycle().value
-    } else {
-        fallbackPositionMs
-    }
-    Box(
+    val colors = glass
+    val positionState = positionFlow?.collectAsStateWithLifecycle()
+    Spacer(
         modifier
             .height(4.dp)
-            .background(glass.hairline, pillShape)
-    ) {
-        val fraction = if (durationMs > 0) (activePos.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(fraction)
-                .background(glass.accent, pillShape)
-        )
-    }
+            .clip(pillShape)
+            .drawBehind {
+                val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = colors.hairline, cornerRadius = radius)
+                val activePos = positionState?.value ?: fallbackPositionMs
+                val fraction = if (durationMs > 0L) (activePos.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+                if (fraction > 0f) {
+                    drawRoundRect(
+                        color = colors.accent,
+                        size = Size(size.width * fraction, size.height),
+                        cornerRadius = radius,
+                    )
+                }
+            },
+    )
     Spacer(Modifier.width(TvSpace.XS))
+    MiniPlayerClockText(
+        fallbackPositionMs = fallbackPositionMs,
+        positionState = positionState,
+        durationMs = durationMs,
+    )
+}
+
+@Composable
+private fun MiniPlayerClockText(
+    fallbackPositionMs: Long,
+    positionState: androidx.compose.runtime.State<Long>?,
+    durationMs: Long,
+) {
+    val clockLabel by remember(positionState, fallbackPositionMs, durationMs) {
+        derivedStateOf {
+            "${clockTime(positionState?.value ?: fallbackPositionMs)} / ${clockTime(durationMs)}"
+        }
+    }
     Text(
-        text = "${clockTime(activePos)} / ${clockTime(durationMs)}",
+        text = clockLabel,
         color = glass.secondary,
         fontSize = TvType.NumericMeta,
         style = TvType.TabularStyle,

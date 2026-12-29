@@ -2,7 +2,6 @@ package com.kutv.music.ui
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -71,10 +70,16 @@ internal class ShellFocus {
 internal val LocalShellFocus = staticCompositionLocalOf<ShellFocus?> { null }
 internal val LocalRegion = staticCompositionLocalOf { FocusRegion.CONTENT }
 
-internal fun Modifier.contentEdges(first: Boolean = false, last: Boolean = false, entry: Boolean = first) = composed {
-    val shell = LocalShellFocus.current
-    val firstAnchor = remember { FocusRequester() }
-    if (entry && shell != null) {
+@Composable
+internal fun Modifier.contentEdges(
+    first: Boolean = false,
+    last: Boolean = false,
+    entry: Boolean = first,
+): Modifier {
+    if (!first && !last && !entry) return this
+    val shell = LocalShellFocus.current ?: return this
+    val entryModifier = if (entry) {
+        val firstAnchor = remember { FocusRequester() }
         DisposableEffect(shell, firstAnchor) {
             shell.firstContent = firstAnchor
             onDispose { if (shell.firstContent === firstAnchor) shell.firstContent = null }
@@ -87,9 +92,16 @@ internal fun Modifier.contentEdges(first: Boolean = false, last: Boolean = false
                 }
             }
         }
+        this.focusRequester(firstAnchor)
+    } else {
+        this
     }
-    this.then(if (entry) Modifier.focusRequester(firstAnchor) else Modifier).focusProperties {
-        if (first && shell != null) up = shell.upTarget
-        if (last && shell?.hasMini == true) down = shell.mini
+    return if (first || last) {
+        entryModifier.focusProperties {
+            if (first) up = shell.upTarget
+            if (last && shell.hasMini) down = shell.mini
+        }
+    } else {
+        entryModifier
     }
 }

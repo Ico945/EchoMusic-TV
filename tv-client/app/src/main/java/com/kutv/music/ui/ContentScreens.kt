@@ -92,7 +92,7 @@ internal fun SongList(
             verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
         ) {
             // 页头始终占单个 item，保证定位索引（如 DailySelectionTest 第 30 项）稳定
-            item {
+            item(contentType = "header") {
                 when {
                     onPlayAll == null -> DetailTitle(title)
                     focusPlayAllFirst -> DailySelectionHeader(title, tracks.size, onPlayAll)
@@ -106,7 +106,7 @@ internal fun SongList(
                     )
                 }
             }
-            itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+            itemsIndexed(tracks, key = { _, track -> track.id }, contentType = { _, _ -> "track" }) { index, track ->
                 val isFirstRow = index == 0
                 TrackRow(
                     index = index,
@@ -119,7 +119,7 @@ internal fun SongList(
                     ),
                 )
             }
-            if (footer != null) item { footer() }
+            if (footer != null) item(contentType = "footer") { footer() }
         }
     }
 }
@@ -186,7 +186,7 @@ private fun CollectionListHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (resolvedArt.isNotBlank()) {
-            val artShape = if (headerDetail is ArtistDetail) CircleShape else RoundedCornerShape(TvRadius.MD)
+            val artShape = if (headerDetail is ArtistDetail) CircleShape else glassShape
             Box(
                 Modifier
                     .size(56.dp)
@@ -253,9 +253,11 @@ internal fun EmptyContent(label: String) {
     )
 }
 
-internal fun browsePadding() = PaddingValues(
+private val defaultBrowsePadding = PaddingValues(
     start = TvSpace.SM,
     end = TvSpace.SM,
     top = TvSpace.XS,
     bottom = TvDesignTokens.LIST_BOTTOM_DP.dp,
 )
+
+internal fun browsePadding() = defaultBrowsePadding
