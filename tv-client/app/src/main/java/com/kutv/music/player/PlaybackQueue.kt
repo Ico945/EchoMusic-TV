@@ -52,7 +52,11 @@ data class PlaybackQueueSnapshot(
     val currentIndex: Int = -1,
     /** Persisted position retained while the current source is being re-resolved. */
     val pendingRestorePositionMs: Long? = null,
-)
+) {
+    // Several Media3 callbacks can refer to one snapshot. IDs are needed only
+    // by connected controllers, never by the position ticker or resume writer.
+    internal val trackIds: List<String> by lazy { queue.map(QueueTrack::id) }
+}
 
 internal fun PlaybackQueueSnapshot.effectivePositionMs(
     playerPositionMs: Long,
@@ -167,7 +171,10 @@ class PlaybackQueueCoordinator(
     private var qualityRevision = 0L
     private var selectionRevision = 0L
     var repeatAll: Boolean = false
+    // Edits replace the list and submissions copy the caller's list. Keep the same
+    // read-only view for index-only updates so consumers can reuse their projections.
     private var queue: List<QueueTrack> = emptyList()
+        set(value) { field = java.util.Collections.unmodifiableList(value) }
     private var currentIndex = -1
     private var pendingRestorePositionMs: Long? = null
     private var startReady: CompletableDeferred<Boolean>? = null
@@ -817,7 +824,7 @@ class PlaybackQueueCoordinator(
     }
 
     private fun publishSnapshotLocked() {
-        _snapshot.value = PlaybackQueueSnapshot(queue.toList(), currentIndex, pendingRestorePositionMs)
+        _snapshot.value = PlaybackQueueSnapshot(queue, currentIndex, pendingRestorePositionMs)
     }
 
     private data class Target(

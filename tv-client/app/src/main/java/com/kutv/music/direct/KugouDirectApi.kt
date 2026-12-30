@@ -7,8 +7,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class KugouPrivilege(
@@ -360,12 +362,16 @@ class KugouDirectApi(
         val data = download.body.optJSONObject("data") ?: download.body
         val content = data.optString("content")
         if (content.isBlank()) return emptyList()
-        val text = if (data.optInt("contenttype", 1) == 0) {
-            KugouLyrics.decodeKrcBase64(content)
-        } else {
-            runCatching { Base64.getMimeDecoder().decode(content).toString(Charsets.UTF_8) }.getOrDefault("")
+        val krc = data.optInt("contenttype", 1) == 0
+        // The playback facade resumes on Main after the HTTP callback.
+        return withContext(Dispatchers.Default) {
+            val text = if (krc) {
+                KugouLyrics.decodeKrcBase64(content)
+            } else {
+                runCatching { Base64.getMimeDecoder().decode(content).toString(Charsets.UTF_8) }.getOrDefault("")
+            }
+            KugouLyrics.parseTimed(text)
         }
-        return KugouLyrics.parseTimed(text)
     }
 
     override suspend fun getPrivilege(hash: String): KugouPrivilege = withSessionRecovery { credentials ->

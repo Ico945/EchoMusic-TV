@@ -3,9 +3,13 @@ package com.kutv.music.player
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.ForwardingSimpleBasePlayer
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import com.kutv.music.core.model.PlaybackSource
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -37,6 +41,19 @@ class LogicalQueueSessionPlayer(
 ) : ForwardingSimpleBasePlayer(SessionStateSource(raw)) {
     private var logicalRepeatMode = raw.repeatMode
     private var releasedState: State? = null
+    // Accessed only on the player looper. Never cache the player State itself:
+    // positions, buffering, playback intent and available commands remain live.
+    private class Projection(
+        val queue: List<QueueTrack>,
+        val index: Int,
+        val quality: String,
+        val durationMs: Long,
+        val tracks: Tracks,
+        val items: List<MediaItemData>,
+        val timeline: Timeline,
+        val metadata: MediaMetadata,
+    )
+    private var projection: Projection? = null
     private val snapshotJob = scope.launch { coordinator.snapshot.collect { invalidateState() } }
 
     init {
@@ -76,28 +93,21 @@ class LogicalQueueSessionPlayer(
     override fun getState(): State {
         releasedState?.let { return it }
         val base = super.getState()
-        val logical = coordinator.snapshot.value
-        val index = logical.queue.indexOfFirst { it.id == raw.currentMediaItem?.mediaId }
+        val queue = coordinator.snapshot.value.queue
+        val current = raw.currentMediaItem
+        val cached = projection
+        val index = if (cached != null && cached.queue === queue && queue[cached.index].id == current?.mediaId) {
+            cached.index
+        } else {
+            queue.indexOfFirst { it.id == current?.mediaId }
+        }
         // A new queue can be resolving while the previous track still plays.
         // Do not attach its new title/index to the old audio during that window.
-        if (index < 0) return base.buildUpon().setRepeatMode(logicalRepeatMode).build()
-        val playlist = logical.queue.mapIndexed { i, track ->
-            val item = track.toSessionMediaItem(
-                if (i == index) raw.currentMediaItem?.mediaMetadata?.extras?.getString(QueueMetadataKeys.QUALITY)
-                    ?: raw.mediaMetadata.extras?.getString(QueueMetadataKeys.QUALITY)
-                    ?: (track.source as? com.kutv.music.core.model.PlaybackSource.Kugou)?.preferredQuality.orEmpty()
-                else (track.source as? com.kutv.music.core.model.PlaybackSource.Kugou)?.preferredQuality ?: "LOCAL",
-            )
-            MediaItemData.Builder("${i}:${track.id}")
-                .setMediaItem(item)
-                .setMediaMetadata(item.mediaMetadata)
-                .setIsSeekable(true)
-                .setDurationUs((if (i == index && raw.duration > 0) raw.duration else track.durationMs)
-                    .takeIf { it > 0 }?.times(1000) ?: C.TIME_UNSET)
-                .apply { if (i == index) setTracks(raw.currentTracks) }
-                .build()
+        if (index < 0) {
+            projection = null
+            return base.buildUpon().setRepeatMode(logicalRepeatMode).build()
         }
-        val canNext = index < logical.queue.lastIndex || logicalRepeatMode == Player.REPEAT_MODE_ALL
+        val canNext = index < queue.lastIndex || logicalRepeatMode == Player.REPEAT_MODE_ALL
         val canPrevious = index > 0 || logicalRepeatMode == Player.REPEAT_MODE_ALL
         val commands = base.availableCommands.buildUpon()
             .removeAll(Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_SET_MEDIA_ITEM,
@@ -110,9 +120,45 @@ class LogicalQueueSessionPlayer(
             .addIf(Player.COMMAND_SEEK_TO_PREVIOUS, canPrevious)
             .addIf(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, canPrevious)
             .build()
-        return base.buildUpon().setPlaylist(playlist).setCurrentMediaItemIndex(index)
+        val builder = base.buildUpon().setCurrentMediaItemIndex(index)
             .setRepeatMode(logicalRepeatMode).setShuffleModeEnabled(false)
-            .setAvailableCommands(commands).build()
+            .setAvailableCommands(commands)
+        val quality = current?.mediaMetadata?.extras?.getString(QueueMetadataKeys.QUALITY)
+            ?: raw.mediaMetadata.extras?.getString(QueueMetadataKeys.QUALITY)
+            ?: (queue[index].source as? PlaybackSource.Kugou)?.preferredQuality.orEmpty()
+        val duration = raw.duration.takeIf { it > 0 } ?: queue[index].durationMs
+        val tracks = raw.currentTracks
+        val sameCurrent = cached != null && cached.index == index && cached.quality == quality &&
+            cached.durationMs == duration && cached.tracks == tracks
+        if (cached != null && cached.queue === queue && sameCurrent) {
+            // The list overload revalidates every UID and rebuilds a Timeline even
+            // when the only event is a pause, a seek or a change in buffering.
+            return builder.setPlaylist(cached.timeline, tracks, cached.metadata).build()
+        }
+        val playlist = queue.mapIndexed { i, track ->
+            // Prefixes survive pagination. Rebuild both ends of a track change,
+            // and any replaced item (including a metadata update with the same ID).
+            if (cached != null && cached.queue.getOrNull(i) === track &&
+                (sameCurrent || (i != index && i != cached.index))
+            ) {
+                cached.items[i]
+            } else {
+                val itemQuality = if (i == index) quality
+                    else (track.source as? PlaybackSource.Kugou)?.preferredQuality ?: "LOCAL"
+                val item = track.toSessionMediaItem(itemQuality)
+                val itemDuration = if (i == index) duration else track.durationMs
+                MediaItemData.Builder("$i:${track.id}")
+                    .setMediaItem(item)
+                    .setMediaMetadata(item.mediaMetadata)
+                    .setIsSeekable(true)
+                    .setDurationUs(itemDuration.takeIf { it > 0 }?.times(1000) ?: C.TIME_UNSET)
+                    .apply { if (i == index) setTracks(tracks) }
+                    .build()
+            }
+        }
+        val state = builder.setPlaylist(playlist).build()
+        projection = Projection(queue, index, quality, duration, tracks, playlist, state.timeline, state.currentMetadata)
+        return state
     }
 
     override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
@@ -166,6 +212,7 @@ class LogicalQueueSessionPlayer(
 
     override fun handleRelease(): ListenableFuture<*> {
         snapshotJob.cancel()
+        projection = null
         // ExoPlayer flushes listeners during release, with an intermediate
         // IDLE/loading pair. Publish a valid terminal state before that flush;
         // never inspect or advance a player that is being released.

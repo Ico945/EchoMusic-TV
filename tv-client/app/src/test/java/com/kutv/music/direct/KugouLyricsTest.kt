@@ -5,6 +5,16 @@ import org.junit.Test
 
 class KugouLyricsTest {
     @Test
+    fun `preserves LRC literals and sorts multiple timestamps with mixed input`() {
+        val lines = KugouLyrics.parseTimed(
+            "[ar:fixture]\n[00:03.5][00:01:25]A <0,1,2>\n[ 2200 , 450 ]<0,450,0>B\nno timestamp",
+        )
+        assertEquals(listOf(1250L, 2200L, 3500L), lines.map { it.startMs })
+        assertEquals(listOf("A <0,1,2>", "B", "A <0,1,2>"), lines.map { it.text })
+        assertEquals(listOf(2200L, 2650L, 6500L), lines.map { it.endMs })
+    }
+
+    @Test
     fun `parses LRC timestamps and fills end times`() {
         val lines = KugouLyrics.parseTimed(
             """

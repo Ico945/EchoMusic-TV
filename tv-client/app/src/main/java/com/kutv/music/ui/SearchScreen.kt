@@ -457,13 +457,12 @@ internal fun RepositorySearchScreen(
                             Box(Modifier.fillMaxSize()) { footer() }
                         } else {
                             val continuation = nextCursor?.let { TrackPageContinuation(it, loadSongPage) }
-                            val distinctSongs = remember(songs) { songs.distinctBy(Track::id) }
                             LazyColumn(
                                 Modifier.fillMaxSize().fadingListEdges(),
                                 contentPadding = browsePadding(),
                                 verticalArrangement = Arrangement.spacedBy(TvSpace.XS),
                             ) {
-                                itemsIndexed(distinctSongs, key = { _, t -> t.id }, contentType = { _, _ -> "track" }) { i, t ->
+                                itemsIndexed(songs, key = { _, t -> t.id }, contentType = { _, _ -> "track" }) { i, t ->
                                     TrackRow(
                                         index = i,
                                         track = t,
@@ -471,7 +470,7 @@ internal fun RepositorySearchScreen(
                                             recordHistory(term)
                                             onPlay(t, songs, continuation)
                                         },
-                                        modifier = Modifier.contentEdges(last = i == distinctSongs.lastIndex && footer == null),
+                                        modifier = Modifier.contentEdges(last = i == songs.lastIndex && footer == null),
                                     )
                                 }
                                 if (footer != null) item(contentType = "footer") { footer() }

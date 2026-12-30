@@ -5,6 +5,38 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class UiModelsTest {
+    @Test
+    fun lyricEmphasisFollowsFractionalRowsInEitherDirection() {
+        fun scale(offset: Float) = lyricEmphasis(kotlin.math.abs(offset), 1f, .88f, .81f, .76f)
+        assertEquals(1f, scale(0f), .0001f)
+        assertEquals(.94f, scale(-.5f), .0001f)
+        assertEquals(.88f, scale(1f), .0001f)
+        assertEquals(.845f, scale(1.5f), .0001f)
+        assertEquals(.81f, scale(-2f), .0001f)
+        assertEquals(.785f, scale(-2.5f), .0001f)
+        assertEquals(.76f, scale(80f), .0001f)
+    }
+
+    @Test
+    fun paginationReadsEachIncomingKeyOnceAndKeepsTheFirstItem() {
+        var reads = 0
+        val pages = PageItems<Pair<Int, String>> { reads++; it.first.toString() }
+        val initial = pages.append(listOf(1 to "one", 1 to "duplicate", 2 to "two"))
+        org.junit.Assert.assertSame(initial, pages.append(listOf(2 to "duplicate")))
+        val next = pages.append(listOf(2 to "other", 3 to "three"))
+        assertEquals(listOf(1 to "one", 2 to "two"), initial)
+        assertEquals(initial + (3 to "three"), next)
+        assertEquals(6, reads)
+    }
+
+    @Test
+    fun longLyricsKeepTheLastSimultaneousLineAcrossSeeks() {
+        val lines = List(4096) { TimedLyricLine(10L + it / 2 * 1000L, 0L, "line $it") }
+        for (position in listOf(-1L, 9L, 10L, 11L, 1009L, 1010L, Long.MAX_VALUE, 42_012L, 0L)) {
+            assertEquals(lines.indexOfLast { it.startMs <= position }, activeLyricIndex(lines, position))
+        }
+    }
+
 
     @Test
     fun onlyTheVisibleHeroPlaylistIsExcludedFromTheHomeShelf() {

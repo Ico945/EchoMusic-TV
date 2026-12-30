@@ -11,9 +11,6 @@ import com.kutv.music.ui.theme.LiquidGlassTheme
 class MainActivity : ComponentActivity() {
     private val model: NativeMusicViewModel by viewModels()
 
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
-        model.handleMedia(event) || super.dispatchKeyEvent(event)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { LiquidGlassTheme { KutvApp(model, onExit = ::finish) } }

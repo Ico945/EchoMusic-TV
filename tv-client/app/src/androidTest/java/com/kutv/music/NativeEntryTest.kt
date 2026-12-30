@@ -188,6 +188,16 @@ class NativeEntryTest {
             ui.waitUntil(5_000) { ui.onAllNodesWithTag("player-lyrics").fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithTag("player-lyrics").assertExists()
             ui.onNodeWithTag("player-play").assertIsFocused()
+            // Exercise the actual KutvApp wiring as well as the isolated detail
+            // screens. Missing onOpenCollection would render a plain byline.
+            repeat(3) { device.pressDPadUp() }
+            ui.onNodeWithTag("player-artist").assertIsFocused()
+            device.pressDPadRight()
+            ui.onNodeWithTag("player-album").assertIsFocused()
+            device.pressDPadLeft()
+            ui.onNodeWithTag("player-artist").assertIsFocused()
+            repeat(3) { device.pressDPadDown() }
+            ui.onNodeWithTag("player-play").assertIsFocused()
             ui.mainClock.advanceTimeBy(10_300)
             ui.waitUntil(13_000) { ui.onAllNodesWithTag("player-asleep").fetchSemanticsNodes().isNotEmpty() }
             device.pressDPadCenter()

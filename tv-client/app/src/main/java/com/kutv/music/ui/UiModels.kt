@@ -21,8 +21,16 @@ enum class PlayerViewMode(val label: String) {
     QUEUE("队列"),
 }
 
-fun activeLyricIndex(lines: List<TimedLyricLine>, positionMs: Long): Int =
-    lines.indexOfLast { it.startMs <= positionMs }
+/** Lyrics are sorted by start time. For simultaneous lines keep the last match. */
+fun activeLyricIndex(lines: List<TimedLyricLine>, positionMs: Long): Int {
+    var low = 0
+    var high = lines.size
+    while (low < high) {
+        val mid = (low + high) ushr 1
+        if (lines[mid].startMs <= positionMs) low = mid + 1 else high = mid
+    }
+    return low - 1
+}
 
 /** Don't replace a real one-line lyric with the instrumental layout. */
 internal fun instrumentalCaption(lines: List<TimedLyricLine>): String? {

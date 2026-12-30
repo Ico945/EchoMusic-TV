@@ -216,7 +216,11 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
         else -> banner?.text
     }
     val shellToastError = exitDeadline == 0L && banner?.isError == true
-    val updateState by model.updateState.collectAsStateWithLifecycle()
+    // The updater uses the shared HTTP client. Let AppGraph warm it on IO before
+    // observing updates, otherwise the first composition constructs it on Main.
+    val updateState = if (data == DataConnection.READY) {
+        model.updateState.collectAsStateWithLifecycle().value
+    } else UpdateUiState.Idle
     val activeTrack = player.currentTrack
     val currentTrackHash = remember(activeTrack?.id, activeTrack?.source) {
         val candidate = (activeTrack?.source as? PlaybackSource.Kugou)?.hash?.takeIf(String::isNotBlank)
@@ -260,6 +264,7 @@ fun KutvApp(model: NativeMusicViewModel, onExit: () -> Unit) {
             currentTrackHash = currentTrackHash,
             positionFlow = facade?.positionMs,
             buffering = player.buffering,
+            media = model::handleMedia,
         ) {
             when (data) {
                 DataConnection.STARTING -> LoadingContent()

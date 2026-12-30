@@ -46,24 +46,23 @@ internal fun reconcilePlayerQueue(
     currentTrackId: String?,
 ): ReconciledPlayerQueue {
     val logicalTracks = logical.queue.map(QueueTrack::toProjectionTrack)
-    return reconcileProjectedQueue(logicalTracks, logical.currentIndex, physical, currentTrackId)
+    return reconcileProjectedQueue(logicalTracks, logical, currentTrackId, physical.isNotEmpty()) { physical }
 }
 
-private fun reconcileProjectedQueue(
+private inline fun reconcileProjectedQueue(
     logicalTracks: List<Track>,
-    logicalCurrentIndex: Int,
-    physical: List<Track>,
+    logical: PlaybackQueueSnapshot,
     currentTrackId: String?,
+    hasPhysical: Boolean,
+    physicalQueue: () -> List<Track>,
 ): ReconciledPlayerQueue {
-    val useSeededLogicalQueue = physical.isEmpty() && logicalCurrentIndex in logicalTracks.indices
-    val queue = logicalTracks.takeIf {
-        it.isNotEmpty() && ((currentTrackId != null && it.any { track -> track.id == currentTrackId }) || useSeededLogicalQueue)
-    } ?: physical
-    val currentIndex = currentTrackId?.let { id -> queue.indexOfFirst { it.id == id } }
-        ?.takeIf { it >= 0 }
-        ?: logicalCurrentIndex.takeIf { useSeededLogicalQueue && it in queue.indices }
-        ?: -1
-    return ReconciledPlayerQueue(queue, currentIndex)
+    val index = currentTrackId?.let { logical.trackIds.indexOf(it) } ?: -1
+    if (index >= 0) return ReconciledPlayerQueue(logicalTracks, index)
+    if (!hasPhysical && logical.currentIndex in logicalTracks.indices) {
+        return ReconciledPlayerQueue(logicalTracks, logical.currentIndex)
+    }
+    val physical = physicalQueue()
+    return ReconciledPlayerQueue(physical, physical.indexOfFirst { it.id == currentTrackId })
 }
 
 private fun QueueTrack.toProjectionTrack() = Track(
@@ -137,7 +136,10 @@ class Media3PlayerPort(
 
     private fun projectLogicalQueue(queue: List<QueueTrack>): List<Track> = synchronized(projectionLock) {
         if (queue === lastLogicalQueue) return lastProjectedQueue
-        val projected = queue.map(QueueTrack::toProjectionTrack)
+        val previous = lastLogicalQueue
+        val projected = queue.mapIndexed { i, item ->
+            if (previous?.getOrNull(i) === item) lastProjectedQueue[i] else item.toProjectionTrack()
+        }
         lastLogicalQueue = queue
         lastProjectedQueue = projected
         projected
@@ -150,21 +152,9 @@ class Media3PlayerPort(
         val logicalTracks = projectLogicalQueue(logical.queue)
         val mediaItemCount = player.mediaItemCount
         val hasPhysical = mediaItemCount > 0
-        val currentTrackId = player.currentMediaItem?.mediaId
-        val useSeededLogicalQueue = !hasPhysical && logical.currentIndex in logicalTracks.indices
-        val canUseLogical = logicalTracks.isNotEmpty() &&
-            ((currentTrackId != null && logicalTracks.any { it.id == currentTrackId }) || useSeededLogicalQueue)
-        val reconciled = if (canUseLogical) {
-            val currentIndex = currentTrackId?.let { id -> logicalTracks.indexOfFirst { it.id == id } }
-                ?.takeIf { it >= 0 }
-                ?: logical.currentIndex.takeIf { useSeededLogicalQueue && it in logicalTracks.indices }
-                ?: -1
-            ReconciledPlayerQueue(logicalTracks, currentIndex)
-        } else {
-            val physicalQueue = (0 until mediaItemCount).map { index ->
-                player.getMediaItemAt(index).toTrack()
-            }
-            reconcileProjectedQueue(logicalTracks, logical.currentIndex, physicalQueue, currentTrackId)
+        val mediaItem = player.currentMediaItem
+        val reconciled = reconcileProjectedQueue(logicalTracks, logical, mediaItem?.mediaId, hasPhysical) {
+            List(mediaItemCount) { index -> player.getMediaItemAt(index).toTrack() }
         }
         val queue = reconciled.queue
         val queueIndex = reconciled.currentIndex
@@ -172,7 +162,7 @@ class Media3PlayerPort(
         val durationMs = player.duration.takeUnless { it == C.TIME_UNSET }?.coerceAtLeast(0L)
             ?: currentTrack?.durationMs?.coerceAtLeast(0L)
             ?: 0L
-        val quality = player.currentMediaItem?.mediaMetadata?.extras
+        val quality = mediaItem?.mediaMetadata?.extras
             ?.getString(QueueMetadataKeys.QUALITY)
             .orEmpty()
         return PlayerPortSnapshot(

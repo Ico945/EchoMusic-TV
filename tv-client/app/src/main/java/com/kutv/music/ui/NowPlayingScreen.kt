@@ -7,16 +7,22 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +41,7 @@ import com.kutv.music.ui.components.TvBannerToast
 import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 internal enum class ImmersiveKeyDisposition {
@@ -211,13 +218,16 @@ internal fun NowPlayingScreen(
         epoch++
     }
 
-    LaunchedEffect(epoch, player.isPlaying, queue, suspended) {
+    // Reset only the idle timer on a remote key, not the entire player composition.
+    LaunchedEffect(player.isPlaying, queue, suspended) {
         if (!player.isPlaying) hidden = false
         if (player.isPlaying && !queue && !suspended) {
-            delay(10_000)
-            restoreTarget = if (last == lyricFocusRequester) play else last
-            lyricBrowsingEnabled = false
-            hidden = true
+            snapshotFlow { epoch }.collectLatest {
+                delay(10_000)
+                restoreTarget = if (last == lyricFocusRequester) play else last
+                lyricBrowsingEnabled = false
+                hidden = true
+            }
         }
     }
 
@@ -478,7 +488,7 @@ internal fun NowPlayingScreen(
                         ) {
                             Text(
                                 text = track.displayTitle(),
-                                modifier = Modifier.basicMarquee(iterations = 2),
+                                modifier = if (suspended) Modifier else Modifier.basicMarquee(iterations = 2),
                                 color = glass.ink,
                                 fontSize = 25.sp,
                                 lineHeight = 31.sp,
@@ -690,8 +700,9 @@ internal fun NowPlayingScreen(
                     ) {
                         SeekProgressBar(
                             trackId = track.id,
-                            fallbackPositionMs = player.positionMs,
-                            positionFlow = positionFlow,
+                            fallbackPositionMs = if (hidden || suspended) positionFlow?.value ?: player.positionMs
+                                else player.positionMs,
+                            positionFlow = if (hidden || suspended) null else positionFlow,
                             durationMs = player.durationMs,
                             isPlaying = player.isPlaying,
                             buffering = player.buffering,
@@ -708,7 +719,7 @@ internal fun NowPlayingScreen(
                         )
 
                         // 上排居中主播控：[ 上一首 — 纯白高亮播放/暂停 — 下一首 ]
-                        val playPulse = if (player.buffering) {
+                        val playPulse = if (player.buffering && !hidden && !suspended) {
                             val transition = rememberInfiniteTransition(label = "play-buffer")
                             transition.animateFloat(
                                 initialValue = 1f,
@@ -832,7 +843,10 @@ internal fun NowPlayingScreen(
                 }
 
                 // 右侧歌词 / 播放队列舞台
-                Box(Modifier.weight(1.12f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                Box(
+                    Modifier.weight(1.12f).fillMaxHeight().paneMotion(if (queue) 1 else 0, 16.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
                     if (queue) {
                         QueuePane(
                             player = player,
@@ -846,7 +860,7 @@ internal fun NowPlayingScreen(
                         CompositionLocalProvider(LocalAlbumAccent provides palette.first()) {
                             ListeningStage(
                                 caption = stageCaption,
-                                isPlaying = player.isPlaying,
+                                isPlaying = player.isPlaying && !suspended,
                                 onRetryLyrics = if (lyricsFailed) onRetryLyrics else null,
                                 retryFocusRequester = lyricRetryFocus,
                                 leftTarget = play,
@@ -856,8 +870,8 @@ internal fun NowPlayingScreen(
                     } else {
                         LyricPane(
                             lines = player.lyrics,
-                            fallbackPosition = player.positionMs,
-                            positionFlow = positionFlow,
+                            fallbackPosition = if (suspended) positionFlow?.value ?: player.positionMs else player.positionMs,
+                            positionFlow = if (suspended) null else positionFlow,
                             modifier = Modifier.anchor(lyricFocusRequester),
                             leftTarget = play,
                             hidden = hidden,
@@ -1027,6 +1041,16 @@ private fun qualityLabel(quality: String): String = when (quality.lowercase()) {
 
 private val lyricAnimSpec = tween<Float>(TvMotion.LyricMs, easing = FastOutSlowInEasing)
 
+// Drive the text and the accent from the same fractional row, including
+// midway through a reversed scroll. No independent animator per visible line.
+internal fun lyricEmphasis(distance: Float, center: Float, near: Float, next: Float, far: Float): Float =
+    when {
+        distance < 1f -> center + (near - center) * distance
+        distance < 2f -> near + (next - near) * (distance - 1f)
+        distance < 3f -> next + (far - next) * (distance - 2f)
+        else -> far
+    }
+
 @Composable
 private fun LyricPane(
     lines: List<TimedLyricLine>,
@@ -1131,15 +1155,36 @@ private fun LyricPane(
     ) {
         if (lines.isNotEmpty()) {
             val focusIdx = if (browsingFocused) browsingIndex ?: active else active
-            val state = rememberLazyListState()
+            val state = rememberLazyListState(initialFirstVisibleItemIndex = focusIdx)
             val lineHeight = (76f * LocalFontScale.current.factor).dp
-            var lastLinesRef by remember { mutableStateOf<List<TimedLyricLine>?>(null) }
+            val rowPx = with(LocalDensity.current) { lineHeight.roundToPx() }
+            // Centred padding places row i at the centre when the scroll offset is zero.
+            // Only draw/layer callbacks read this value. Scrolling does not recompose text.
+            val centerRow by remember(state, rowPx) {
+                derivedStateOf { state.firstVisibleItemIndex + state.firstVisibleItemScrollOffset.toFloat() / rowPx }
+            }
+            var lastLinesRef by remember { mutableStateOf<List<TimedLyricLine>?>(null, referentialEqualityPolicy()) }
             LaunchedEffect(focusIdx, lines) {
                 if (lastLinesRef !== lines) {
                     lastLinesRef = lines
                     state.scrollToItem(focusIdx)
                 } else {
-                    state.animateScrollToItem(focusIdx)
+                    // Fixed-height rows and centred padding make offset zero the
+                    // target. A long seek needs a short landing, not a trip past
+                    // every intermediate line. Cancelling retargets from here.
+                    val visible = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == focusIdx }
+                    if (visible == null) {
+                        val direction = if (focusIdx > state.firstVisibleItemIndex) 1 else -1
+                        state.scrollToItem(focusIdx, -direction * rowPx / 2)
+                    }
+                    val distance = (focusIdx - state.firstVisibleItemIndex) * rowPx - state.firstVisibleItemScrollOffset
+                    if (distance != 0) {
+                        state.animateScrollBy(
+                            distance.toFloat(),
+                            if (browsingFocused) tween(TvMotion.FocusMs, easing = LinearOutSlowInEasing)
+                            else lyricAnimSpec,
+                        )
+                    }
                 }
             }
             LazyColumn(
@@ -1150,58 +1195,23 @@ private fun LyricPane(
             ) {
                 itemsIndexed(lines, contentType = { _, _ -> "lyric" }) { index, line ->
                     val isBrowsedLine = browsingFocused && browsingIndex == index
-                    val distance = kotlin.math.abs(index - focusIdx)
-                    val targetScale = when {
-                        isBrowsedLine -> 1.02f
-                        distance == 0 -> 1.0f
-                        distance == 1 -> 0.88f
-                        distance == 2 -> 0.81f
-                        else -> 0.76f
-                    }
-                    val targetAlpha = if (glass.dark) {
-                        when (distance) {
-                            0 -> 1.0f
-                            1 -> 0.58f
-                            2 -> 0.34f
-                            else -> 0.18f
-                        }
-                    } else {
-                        when (distance) {
-                            0 -> 1.0f
-                            1 -> 0.76f
-                            2 -> 0.54f
-                            else -> 0.38f
-                        }
-                    }
-                    val scale by animateFloatAsState(
-                        targetValue = targetScale,
-                        animationSpec = lyricAnimSpec,
-                        label = "lyric-scale",
-                    )
-                    val alpha by animateFloatAsState(
-                        targetValue = targetAlpha,
-                        animationSpec = lyricAnimSpec,
-                        label = "lyric-alpha",
-                    )
-                    val barAlpha by animateFloatAsState(
-                        targetValue = if (distance == 0) 1f else 0f,
-                        animationSpec = lyricAnimSpec,
-                        label = "lyric-bar",
-                    )
-                    // 固定排版字号与行高，仅用 GPU graphicsLayer 驱动缩放与透明，杜绝换行重排掉帧
-                    Box(Modifier.height(lineHeight).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                        if (barAlpha > 0.01f) {
-                            Spacer(
-                                Modifier
-                                    .width(4.dp)
-                                    .height(26.dp)
-                                    .graphicsLayer {
-                                        this.alpha = barAlpha
-                                        scaleY = 0.45f + 0.55f * barAlpha
-                                    }
-                                    .background(glass.accent, pillShape),
-                            )
-                        }
+                    val dark = glass.dark
+                    val accent = glass.accent
+                    Box(
+                        Modifier.height(lineHeight).fillMaxWidth().drawBehind {
+                            val strength = 1f - kotlin.math.abs(index - centerRow)
+                            if (strength > 0.01f) {
+                                val height = 26.dp.toPx() * (0.45f + 0.55f * strength)
+                                drawRoundRect(
+                                    color = accent, alpha = strength,
+                                    topLeft = Offset(0f, center.y - height / 2f),
+                                    size = Size(4.dp.toPx(), height),
+                                    cornerRadius = CornerRadius(2.dp.toPx()),
+                                )
+                            }
+                        },
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
                         Text(
                             text = line.text,
                             color = if (isBrowsedLine) glass.accent else glass.ink,
@@ -1211,9 +1221,12 @@ private fun LyricPane(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(start = TvSpace.LG, end = TvSpace.SM).graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                this.alpha = alpha
+                                val distance = kotlin.math.abs(index - centerRow)
+                                val peak = if (browsingFocused && browsingIndex != null) 1.02f else 1f
+                                scaleX = lyricEmphasis(distance, peak, 0.88f, 0.81f, 0.76f)
+                                scaleY = scaleX
+                                alpha = if (dark) lyricEmphasis(distance, 1f, 0.58f, 0.34f, 0.18f)
+                                    else lyricEmphasis(distance, 1f, 0.76f, 0.54f, 0.38f)
                                 transformOrigin = TransformOrigin(0f, 0.5f)
                             },
                         )

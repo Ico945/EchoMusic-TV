@@ -17,6 +17,23 @@ import org.junit.Test
 import java.util.concurrent.ConcurrentHashMap
 
 class PlaybackQueueCoordinatorTest {
+    @Test fun `cursor changes preserve the read-only queue and edits publish a new list`() = runBlocking {
+        val player = RecordingPlayer()
+        val coordinator = coordinator(FakeResolver(), player, this)
+        val input = mutableListOf(track("a"), track("b"))
+        assertTrue(coordinator.submitAndPlay(input, 0).await())
+        val original = coordinator.snapshot.value.queue
+        input.clear()
+        assertEquals(2, original.size)
+        assertTrue(runCatching { (original as MutableList).clear() }.isFailure)
+        coordinator.onMediaItemTransition("b")
+        yieldUntil { coordinator.snapshot.value.currentIndex == 1 }
+        assertTrue(original === coordinator.snapshot.value.queue)
+        assertTrue(coordinator.appendQueue(listOf(track("c")), "a").await())
+        assertEquals(listOf("a", "b", "c"), coordinator.snapshot.value.trackIds)
+        assertEquals(listOf("a", "b"), original.map(QueueTrack::id))
+    }
+
     @Test fun `resolution enriches current and prefetched logical capabilities but preserves caller metadata`() = runBlocking {
         val resolver = object : QueueTrackResolver {
             override suspend fun resolve(track: QueueTrack) = ResolvedQueueTrack(

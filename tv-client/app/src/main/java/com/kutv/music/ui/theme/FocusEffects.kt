@@ -2,6 +2,7 @@ package com.kutv.music.ui.theme
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -79,6 +80,26 @@ val largeShape = RoundedCornerShape(TvRadius.LG)
 val heroShape = RoundedCornerShape(TvRadius.XL)
 val dialogShape = RoundedCornerShape(TvRadius.Dialog)
 val pillShape = RoundedCornerShape(50)
+
+/**
+ * Replacing a pane immediately transfers input to its new content. Animate
+ * only that content, never a second focus tree or a backlog of outgoing pages.
+ */
+@Composable
+internal fun Modifier.paneMotion(index: Int, travel: Dp): Modifier {
+    var previous by remember { mutableIntStateOf(index) }
+    val offset = remember(index) { Animatable(index.compareTo(previous).toFloat()) }
+    LaunchedEffect(offset) {
+        previous = index
+        if (offset.value != 0f) {
+            offset.animateTo(0f, tween(TvMotion.StateFadeMs, easing = LinearOutSlowInEasing))
+        }
+    }
+    return graphicsLayer {
+        translationX = travel.toPx() * offset.value
+        alpha = 1f - 0.38f * kotlin.math.abs(offset.value)
+    }
+}
 
 /**
  * 浮层专用半透明液态玻璃表面（TopNav / MiniPlayer / Dialog / Toast）。

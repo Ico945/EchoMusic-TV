@@ -3,9 +3,15 @@ package com.kutv.music.direct
 import com.kutv.music.core.model.TimedLyricLine
 import java.io.ByteArrayInputStream
 import java.util.Base64
+import java.util.regex.Pattern
 import java.util.zip.InflaterInputStream
 
 object KugouLyrics {
+    private val tagPattern = Pattern.compile("\\[([^]]*)]")
+    private val krcTimestamp = Pattern.compile("^(\\d+)\\s*,\\s*(\\d+)$")
+    private val lrcTimestamp = Pattern.compile("^(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?$")
+    private val wordTiming = Pattern.compile("<\\d+,\\d+,\\d+>")
+
     private val xorKey = byteArrayOf(
         64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45,
         206.toByte(), 210.toByte(), 110, 105,
@@ -13,30 +19,36 @@ object KugouLyrics {
 
     fun parseTimed(text: String): List<TimedLyricLine> {
         val parsed = mutableListOf<TimedLyricLine>()
-        text.removePrefix("\uFEFF").lineSequence().forEach { rawLine ->
-            val tags = Regex("\\[([^]]*)]").findAll(rawLine).map { it.groupValues[1].trim() }.toList()
-            val hasKrcTag = tags.any { it.matches(Regex("^\\d+\\s*,\\s*\\d+$")) }
-            val content = rawLine
-                .replace(Regex("\\[[^]]*]"), "")
-                .let { cleaned ->
-                    if (hasKrcTag) cleaned.replace(Regex("<\\d+,\\d+,\\d+>"), "") else cleaned
-                }
-                .trim()
-            if (content.isBlank()) return@forEach
-            tags.forEach { tag ->
-                val krc = Regex("^(\\d+)\\s*,\\s*(\\d+)$").matchEntire(tag)
-                if (krc != null) {
-                    val start = krc.groupValues[1].toLong()
-                    val duration = krc.groupValues[2].toLong()
+        // Matchers retain their input; reuse them within one song only. Concurrent
+        // requests (including local sidecars) must not share mutable match state.
+        val bracket = tagPattern.matcher("")
+        val krc = krcTimestamp.matcher("")
+        val lrc = lrcTimestamp.matcher("")
+        val words = wordTiming.matcher("")
+        val tags = ArrayList<String>(2)
+        for (rawLine in text.removePrefix("\uFEFF").lineSequence()) {
+            if (!bracket.reset(rawLine).find()) continue
+            val prefixEnd = if (bracket.start() == 0) bracket.end() else -1
+            tags.clear()
+            do {
+                tags.add(bracket.group(1)!!.trim())
+            } while (bracket.find())
+            val cleaned = if (prefixEnd > 0 && tags.size == 1) rawLine.substring(prefixEnd)
+                else bracket.replaceAll("")
+            val content = if ('<' in cleaned && tags.any { ',' in it && krc.reset(it).matches() }) {
+                words.reset(cleaned).replaceAll("").trim()
+            } else cleaned.trim()
+            if (content.isBlank()) continue
+            for (tag in tags) {
+                if (',' in tag && krc.reset(tag).matches()) {
+                    val start = krc.group(1)!!.toLong()
+                    val duration = krc.group(2)!!.toLong()
                     parsed += TimedLyricLine(start, start + duration, content)
-                    return@forEach
+                    continue
                 }
-                val lrc = Regex("^(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?$").matchEntire(tag)
-                    ?: return@forEach
-                val fraction = lrc.groupValues[3].takeIf(String::isNotEmpty)
-                    ?.padEnd(3, '0')?.take(3)?.toLong() ?: 0L
-                val start = lrc.groupValues[1].toLong() * 60_000L +
-                    lrc.groupValues[2].toLong() * 1_000L + fraction
+                if (!lrc.reset(tag).matches()) continue
+                val fraction = lrc.group(3)?.padEnd(3, '0')?.toLong() ?: 0L
+                val start = lrc.group(1)!!.toLong() * 60_000L + lrc.group(2)!!.toLong() * 1_000L + fraction
                 parsed += TimedLyricLine(start, 0L, content)
             }
         }

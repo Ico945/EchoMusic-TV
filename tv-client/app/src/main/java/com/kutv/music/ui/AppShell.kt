@@ -8,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.dp
 import com.kutv.music.core.model.Track
 import com.kutv.music.ui.components.TvBannerToast
@@ -17,6 +18,7 @@ import com.kutv.music.ui.theme.LocalPlaybackHighlight
 import com.kutv.music.ui.theme.PlaybackHighlight
 import com.kutv.music.ui.theme.TvSpace
 import com.kutv.music.ui.theme.albumPalette
+import com.kutv.music.ui.theme.paneMotion
 import kotlinx.coroutines.flow.StateFlow
 
 internal fun isPlayerShortcutKey(keyCode: Int): Boolean = when (keyCode) {
@@ -52,6 +54,7 @@ internal fun AppShell(
     currentTrackHash: String? = null,
     positionFlow: StateFlow<Long>? = null,
     buffering: Boolean = false,
+    media: (RemoteKey) -> Boolean = { false },
     content: @Composable BoxScope.() -> Unit,
 ) {
     val showMini = nowPlaying != null && destination != TopDestination.NOW_PLAYING && !loginVisible
@@ -61,6 +64,7 @@ internal fun AppShell(
     // Compose can move focus to the first tab before disposing a replaced lazy item.
     // Only recover a lost anchor in the same page, never an intentional Back or tab change.
     var contentFocused by remember(focus) { mutableStateOf(false) }
+    var contentPlaced by remember(focus) { mutableStateOf(false) }
     var enteredAt by remember(focus) { mutableLongStateOf(-1L) }
     LaunchedEffect(contentFocused, loginVisible) {
         if (contentFocused || loginVisible || enteredAt < 0) return@LaunchedEffect
@@ -90,6 +94,9 @@ internal fun AppShell(
                 .fillMaxSize()
                 .onPreviewKeyEvent { keyEvent ->
                     val native = keyEvent.nativeKeyEvent
+                    // Preview at the same boundary as shortcuts, before a focused
+                    // row, button or search field can consume a media key.
+                    if (media(native)) return@onPreviewKeyEvent true
                     val isShortcut = isPlayerShortcutKey(native.keyCode)
                     if (nowPlaying != null && !loginVisible &&
                         native.action == RemoteKey.ACTION_DOWN &&
@@ -114,12 +121,17 @@ internal fun AppShell(
                         top = 60.dp,
                         bottom = if (showMini) 80.dp else 0.dp,
                     )
+                    .paneMotion(destination.ordinal, 12.dp)
                     .focusRequester(focus.content)
+                    .onPlaced { contentPlaced = true }
                     .onFocusChanged {
                         if (it.hasFocus) enteredAt = focus.entryRevision
                         contentFocused = it.hasFocus
                     }
                     .focusProperties {
+                        // TV can request initial focus as the window is still measuring.
+                        // A scrollable child cannot bring a row into view until placement.
+                        onEnter = { if (!contentPlaced) cancelFocusChange() }
                         onExit = {
                             when (requestedFocusDirection) {
                                 FocusDirection.Up -> focus.upTarget.requestFocus()

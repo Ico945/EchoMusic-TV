@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -45,7 +47,9 @@ fun EqualizerBars(
     modifier: Modifier = Modifier,
 ) {
     // Read the animated values only during drawing. No row measurement on audio ticks.
-    val transition = if (active) rememberInfiniteTransition(label = "eq-bars") else null
+    val transition = if (active && LocalWindowInfo.current.isWindowFocused) {
+        rememberInfiniteTransition(label = "eq-bars")
+    } else null
     @Composable
     fun bar(from: Float, to: Float, ms: Int) = transition?.animateFloat(
         initialValue = from,
@@ -56,7 +60,7 @@ fun EqualizerBars(
     val first = bar(0.28f, 0.92f, 420)
     val second = bar(0.88f, 0.30f, 360)
     val third = bar(0.36f, 0.96f, 490)
-    Spacer(modifier.size(12.dp, 14.dp).drawBehind {
+    Spacer(modifier.size(12.dp, 14.dp).graphicsLayer().drawBehind {
         val width = size.width / 5f
         fun stroke(x: Float, height: Float) {
             drawLine(
@@ -75,6 +79,7 @@ private val LocalShimmerProgress = compositionLocalOf<State<Float>?> { null }
 
 @Composable
 private fun rememberShimmerProgress(): State<Float> {
+    if (!LocalWindowInfo.current.isWindowFocused) return remember { mutableFloatStateOf(0f) }
     val transition = rememberInfiniteTransition(label = "shimmer")
     return transition.animateFloat(
         initialValue = 0f,

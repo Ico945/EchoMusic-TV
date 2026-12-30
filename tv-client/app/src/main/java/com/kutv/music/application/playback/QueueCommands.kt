@@ -45,7 +45,7 @@ class PlaybackQueueRuntimeCommands(
             val current = indexOf(currentId).takeIf { it >= 0 } ?: -1
             add((current + 1).coerceIn(0, size), trackId)
         }
-        queueIds = PlaybackQueueRuntime.currentSnapshot().queue.map(QueueTrack::id)
+        queueIds = PlaybackQueueRuntime.currentSnapshot().trackIds
             .takeIf { it.isNotEmpty() }
             ?: updated
         queueIndex = currentId?.let(queueIds::indexOf)?.takeIf { it >= 0 } ?: -1
@@ -78,10 +78,15 @@ class PlaybackQueueRuntimeCommands(
     }
 
     override fun synchronize(snapshot: PlayerPortSnapshot) {
-        val completeQueueIds = PlaybackQueueRuntime.currentSnapshot().queue.map(QueueTrack::id)
+        val completeQueueIds = PlaybackQueueRuntime.currentSnapshot().trackIds
         val currentId = snapshot.currentTrack?.id
-        queueIds = completeQueueIds.takeIf { it.isNotEmpty() && currentId in it }
-            ?: snapshot.queue.map(Track::id)
+        val logicalIndex = currentId?.let(completeQueueIds::indexOf) ?: -1
+        if (logicalIndex >= 0) {
+            queueIds = completeQueueIds
+            queueIndex = logicalIndex
+            return
+        }
+        queueIds = snapshot.queue.map(Track::id)
         queueIndex = currentId?.let(queueIds::indexOf)?.takeIf { it >= 0 }
             ?: snapshot.queueIndex.takeIf { it in queueIds.indices }
             ?: -1

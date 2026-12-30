@@ -1,9 +1,16 @@
 package com.kutv.music
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -24,6 +31,62 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NativeFocusLoopTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test
+    fun scrollableContentWaitsForPlacementBeforeTakingFocus() {
+        val place = androidx.compose.runtime.mutableStateOf(false)
+        val target = FocusRequester()
+        ui.setContent {
+            LiquidGlassTheme {
+                // Simulate a TV window measuring its children before the first placement.
+                Box(Modifier.layout { measurable, constraints ->
+                    val child = measurable.measure(constraints)
+                    layout(child.width, child.height) { if (place.value) child.place(0, 0) }
+                }) {
+                    AppShell(remember { ShellFocus() }, TopDestination.HOME, TopDestination.HOME,
+                        {}, null, false, 0, 0, false, "登录", {}, {}, {}, {}, {}) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            Box(Modifier.size(64.dp).focusRequester(target).testTag("first-row").focusable())
+                        }
+                    }
+                }
+            }
+        }
+        ui.runOnIdle {
+            org.junit.Assert.assertFalse(target.requestFocus())
+            place.value = true
+        }
+        ui.runOnIdle { assertTrue(target.requestFocus()) }
+        ui.onNodeWithTag("first-row").assertIsFocused()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun mediaKeysReachPlayerOnceWithoutMovingTheSelectedRow() {
+        val actions = mutableListOf<Int>()
+        val track = runBlocking {
+            ExperienceMusicRepository("android.resource://com.kutv.music.debug").newReleases().getOrThrow().first()
+        }
+        ui.setContent {
+            LiquidGlassTheme {
+                AppShell(remember { ShellFocus() }, TopDestination.HOME, TopDestination.HOME,
+                    {}, null, false, 0, 0, false, "登录", {}, {}, {}, {}, {},
+                    media = { event ->
+                        if (event.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+                            actions.add(event.action)
+                            true
+                        } else false
+                    }) {
+                    SongList("歌曲", listOf(track)) { _, _ -> error("Media key triggered selection") }
+                }
+            }
+        }
+        ui.onNodeWithTag("top-nav-HOME").performKeyInput { pressKey(Key.DirectionDown) }
+        val row = ui.onNodeWithTag("track-${track.id}")
+        row.assertIsFocused().performKeyInput { pressKey(Key.MediaPlayPause) }
+        row.assertIsFocused()
+        org.junit.Assert.assertEquals(listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP), actions)
+    }
 
     @Test
     fun utilityDestinationsOwnSelectionWhileHomeRemainsTheReturnAnchor() {

@@ -13,6 +13,16 @@ import org.junit.Test
 
 class Media3PlayerPortTest {
     @Test
+    fun `physical item keeps its own queue while a different logical selection resolves`() {
+        val old = listOf(track("before"), track("playing"))
+        val incoming = PlaybackQueueSnapshot(listOf(queueTrack("replacement")), 0)
+        val result = reconcilePlayerQueue(incoming, old, "playing")
+        assertTrue(result.queue === old)
+        assertEquals(1, result.currentIndex)
+        assertEquals(-1, reconcilePlayerQueue(incoming, old, null).currentIndex)
+    }
+
+    @Test
     fun `latest event channel retains newest snapshot after burst`() = runBlocking {
         val events = LatestPlayerPortEvents()
 

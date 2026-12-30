@@ -1,5 +1,6 @@
 package com.kutv.music.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -46,8 +47,11 @@ fun AsyncArtwork(
     var useFallback by remember(primary, backup) { mutableStateOf(primary == null && backup != null) }
     val activeModel = if (useFallback) backup else primary
 
-    LaunchedEffect(activeModel) {
-        if (activeModel == null) onStateChanged?.invoke(false, true)
+    // No request, state machine or coroutine for items that only have a placeholder.
+    if (activeModel == null) {
+        if (onStateChanged != null) LaunchedEffect(Unit) { onStateChanged(false, true) }
+        Image(fallback, contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop)
+        return
     }
     AsyncImage(
         model = activeModel,

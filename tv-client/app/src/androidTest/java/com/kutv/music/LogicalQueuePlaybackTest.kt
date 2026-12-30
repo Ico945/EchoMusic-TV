@@ -24,6 +24,48 @@ import java.util.concurrent.TimeUnit
 @UnstableApi
 @RunWith(AndroidJUnit4::class)
 class LogicalQueuePlaybackTest {
+    @Test fun sessionReusesTimelineButRefreshesEditedMetadataAndNewNeighbours() = runBlocking {
+        withFixture {
+            start(1)
+            onMain { raw.pause() }
+            awaitState { !wrapper.playWhenReady && raw.mediaItemCount >= 2 }
+            val first = onMain {
+                val timeline = wrapper.currentTimeline
+                wrapper.volume = 0.1f
+                assertEquals(0.1f, wrapper.volume, 0f)
+                assertSame(timeline, wrapper.currentTimeline)
+                wrapper.getMediaItemAt(0)
+            }
+            val extra = QueueTrack("e", "Added", emptyList(), "", durationMs = 120_000L,
+                source = PlaybackSource.Kugou("e", "FIXTURE", preferredQuality = "128"))
+            assertTrue(onMain { coordinator.appendQueue(listOf(extra), "b") }.await())
+            awaitState { controller.mediaItemCount == 5 }
+            onMain {
+                assertSame(first, wrapper.getMediaItemAt(0))
+                assertEquals("Added", controller.getMediaItemAt(4).mediaMetadata.title.toString())
+            }
+            val edited = onMain { coordinator.snapshot.value.queue[2].copy(title = "Updated") }
+            assertTrue(onMain { coordinator.enqueueNext(edited) }.await())
+            awaitState { controller.getMediaItemAt(2).mediaMetadata.title.toString() == "Updated" }
+            onMain {
+                assertSame(first, wrapper.getMediaItemAt(0))
+                assertFalse(wrapper.playWhenReady)
+                assertEquals("b", wrapper.currentMediaItem?.mediaId)
+                controller.seekTo(4, 800L)
+            }
+            awaitState { controller.currentMediaItemIndex == 4 && raw.playbackState == Player.STATE_READY }
+            onMain {
+                assertEquals("e", wrapper.currentMediaItem?.mediaId)
+                assertEquals(raw.duration, wrapper.duration)
+                assertEquals(800L, raw.currentPosition)
+                assertFalse(wrapper.playWhenReady)
+                assertSame(first, wrapper.getMediaItemAt(0))
+                assertNull(wrapper.currentMediaItem?.localConfiguration)
+                assertNull(wrapper.mediaMetadata.extras?.getString(QueueMetadataKeys.SOURCE_HASH))
+            }
+        }
+    }
+
     @Test fun releaseWhilePreparingDoesNotReadInconsistentNativeState() = runBlocking {
         repeat(8) {
             withFixture {

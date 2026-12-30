@@ -38,6 +38,19 @@ import com.kutv.music.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Remember IDs only for this paged view. An append never re-reads old row IDs. */
+internal class PageItems<T>(private val id: (T) -> String) {
+    private val seen = HashSet<String>()
+    var items: List<T> = emptyList()
+        private set
+
+    fun append(page: List<T>): List<T> {
+        val added = page.filter { seen.add(id(it)) }
+        if (added.isNotEmpty()) items = if (items.isEmpty()) added else items + added
+        return items
+    }
+}
+
 /** The next page starts when the footer enters the viewport. Existing rows keep their focus nodes. */
 @Composable
 internal fun <T> PagedContent(
@@ -62,7 +75,8 @@ internal fun <T> PagedContentWithCursor(
     body: @Composable (List<T>, String?, (@Composable () -> Unit)?) -> Unit,
 ) {
     val request by rememberUpdatedState(load)
-    var items by remember { mutableStateOf(initialItems) }
+    val pages = remember { PageItems(id) }
+    var items by remember { mutableStateOf(pages.append(initialItems)) }
     var cursor by remember { mutableStateOf(initialCursor) }
     var more by remember { mutableStateOf(initialMore) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -72,7 +86,7 @@ internal fun <T> PagedContentWithCursor(
         LaunchedEffect(cursor, attempt) {
             withContext(Dispatchers.IO) { request(cursor) }.fold({ page ->
                 seen.add(cursor)
-                val updatedItems = (items + page.items).distinctBy(id)
+                val updatedItems = pages.append(page.items)
                 val nextMore = page.nextCursor != null && page.nextCursor !in seen
                 items = updatedItems
                 more = nextMore

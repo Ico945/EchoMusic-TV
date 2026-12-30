@@ -36,6 +36,7 @@ import com.kutv.music.ui.components.TvBannerToast
 import com.kutv.music.ui.theme.*
 import com.kutv.music.video.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
@@ -180,11 +181,13 @@ internal fun NativeMvScreen(
         }
     }
 
-    LaunchedEffect(touch, playing, firstFrame) {
-        controls = true
-        if (playing && firstFrame) {
-            delay(4500)
-            controls = false
+    LaunchedEffect(playing, firstFrame) {
+        snapshotFlow { touch }.collectLatest {
+            controls = true
+            if (playing && firstFrame) {
+                delay(4500)
+                controls = false
+            }
         }
     }
 

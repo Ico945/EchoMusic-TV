@@ -1,5 +1,8 @@
 package com.kutv.music.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
@@ -17,6 +20,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -24,6 +28,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -230,10 +235,10 @@ fun TrackRow(
     isCurrent: Boolean? = null,
     isPlaying: Boolean? = null,
 ) {
-    val highlight = LocalPlaybackHighlight.current
-    val current = isCurrent ?: highlight.matches(track)
-    val playing = isPlaying ?: (current && highlight.isPlaying)
-    val actions = LocalSongActions.current.takeIf { inlineActions }
+    val highlight = if (isCurrent == null || isPlaying == null) LocalPlaybackHighlight.current else null
+    val current = isCurrent ?: (highlight?.matches(track) == true)
+    val playing = isPlaying ?: (current && highlight?.isPlaying == true)
+    val actions = if (inlineActions) LocalSongActions.current else null
     val artistsText = remember(track.artists) { track.artists.joinToString(" · ") }
     val durationText = remember(track.durationMs) {
         if (track.durationMs > 0) clockTime(track.durationMs) else "—"
@@ -241,7 +246,8 @@ fun TrackRow(
     val main = remember(track.id) { FocusRequester() }
     val first = remember(track.id) { FocusRequester() }
     val manager = LocalFocusManager.current
-    var active by remember(track.id) { mutableStateOf(false) }
+    val rowFocus = remember(track.id) { mutableStateOf(false) }
+    var active by rowFocus
     var menuVisible by remember(track.id) { mutableStateOf(false) }
 
     if (menuVisible && actions != null) {
@@ -310,16 +316,7 @@ fun TrackRow(
                 }
                 Spacer(Modifier.width(TvSpace.SM))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = track.displayTitle(),
-                        color = glass.ink,
-                        modifier = if (active) Modifier.basicMarquee(iterations = 2) else Modifier,
-                        fontSize = TvType.Title,
-                        lineHeight = TvType.TitleLine,
-                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    TrackTitle(remember(track.title, track.artists) { track.displayTitle() }, current, rowFocus)
                     Text(
                         text = artistsText,
                         color = glass.secondary,
@@ -344,6 +341,12 @@ fun TrackRow(
             }
         }
         if (active && actions != null) {
+            // Accept Right immediately. Only the arriving controls move, so a
+            // reversal never leaves two actionable rows or a fading old target.
+            val arrival = remember { Animatable(0f) }
+            LaunchedEffect(arrival) {
+                arrival.animateTo(1f, tween(130, easing = LinearOutSlowInEasing))
+            }
             val videoId by produceState(track.mvId, track.id) {
                 if (value == null) {
                     kotlinx.coroutines.delay(650)
@@ -354,6 +357,10 @@ fun TrackRow(
                 Modifier
                     .padding(end = TvSpace.MD + durationWidth)
                     .width(actionsWidth)
+                    .graphicsLayer {
+                        translationX = 5.dp.toPx() * (1f - arrival.value)
+                        alpha = 0.64f + 0.36f * arrival.value
+                    }
                     .onPreviewKeyEvent {
                         if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val dir = when (it.key) {
@@ -384,6 +391,24 @@ fun TrackRow(
             }
         }
     }
+}
+
+@Composable
+private fun TrackTitle(title: String, current: Boolean, rowFocus: State<Boolean>) {
+    // Short titles keep the same measurement and layout on every D-pad press.
+    var clipped by remember(title, current, LocalDensity.current) { mutableStateOf(false) }
+    val scroll = clipped && rowFocus.value && LocalWindowInfo.current.isWindowFocused
+    Text(
+        text = title,
+        color = glass.ink,
+        modifier = if (scroll) Modifier.basicMarquee(iterations = 2) else Modifier,
+        onTextLayout = { if (!scroll) clipped = it.hasVisualOverflow },
+        fontSize = TvType.Title,
+        lineHeight = TvType.TitleLine,
+        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
